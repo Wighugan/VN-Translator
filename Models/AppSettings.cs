@@ -12,7 +12,9 @@ public class AppSettings
     public bool EnableMiddleClickTrigger { get; set; } = true;
     public bool IsLookupEnabled { get; set; } = true;
 
-    // Capture & Region
+    // Capture & VN Dialogue Box Region (Optional)
+    public bool UseDialogueBoxMode { get; set; } = false;
+    public bool AnalyzeWordInContext { get; set; } = true;
     public ScreenRegion? DialogueRegion { get; set; }
     public int CaptureRadiusX { get; set; } = 500; // Expanded to capture full dialogue box width
     public int CaptureRadiusY { get; set; } = 90;  // Expanded to capture 2-3 lines of dialogue
@@ -40,9 +42,9 @@ public class AppSettings
     public double PopupOpacity { get; set; } = 0.96;
     public int AutoCloseDelaySeconds { get; set; } = 6;
     public bool IsDefaultPinned { get; set; } = false;
-    public double PopupWidth { get; set; } = 400;
-    public double PopupHeight { get; set; } = 380;
-    public double PopupMaxHeight { get; set; } = 600;
+    public double PopupWidth { get; set; } = 420;
+    public double PopupHeight { get; set; } = 460;
+    public double PopupMaxHeight { get; set; } = 650;
 
     // Positioning
     public bool UseFixedPosition { get; set; } = true;

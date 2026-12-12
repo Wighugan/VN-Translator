@@ -264,17 +264,26 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Dialogue Region -->
-                        <Border Background="#1E293B" CornerRadius="8" Padding="14" BorderBrush="#334155" BorderThickness="1">
+                        <!-- VN Text Box Region & Contextual Analysis (Optional) -->
+                        <Border Background="#1E293B" CornerRadius="8" Padding="14" BorderBrush="#38BDF8" BorderThickness="1.2">
                             <StackPanel>
-                                <TextBlock Text="Fixed Dialogue Box Region (Optional)" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,4"/>
-                                <TextBlock Text="When defined, OCR prioritizes the designated box instead of cursor radius." FontSize="11.5" Foreground="#94A3B8" Margin="0,0,0,8"/>
+                                <TextBlock Text="📐 VN Text Box &amp; Contextual Meaning (Optional)" FontWeight="SemiBold" FontSize="14" Foreground="#F8FAFC" Margin="0,0,0,4"/>
+                                <TextBlock Text="Tùy chọn vẽ khung thoại Visual Novel để OCR đọc trọn vẹn cả câu và phân tích chính xác nghĩa của từ trong ngữ cảnh câu đó." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
-                                <TextBlock Text="{Binding DialogueRegionSummary}" FontSize="12" Foreground="#38BDF8" Margin="0,0,0,10"/>
+                                <CheckBox IsChecked="{Binding UseDialogueBoxMode}"
+                                          Content="Enable VN Text Box Mode (Đọc toàn bộ khung text đã chọn thay vì cắt quanh chuột)"
+                                          FontWeight="SemiBold"
+                                          Margin="0,0,0,8"/>
+
+                                <CheckBox IsChecked="{Binding AnalyzeWordInContext}"
+                                          Content="Analyze word meaning in sentence context (Phân tích nghĩa của từ trong câu)"
+                                          Margin="0,0,0,10"/>
+
+                                <TextBlock Text="{Binding DialogueRegionSummary}" FontSize="12" Foreground="#38BDF8" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Style="{StaticResource SecondaryButton}" Content="Select Region on Screen..." Command="{Binding SelectRegionCommand}" Margin="0,0,10,0"/>
-                                    <Button Style="{StaticResource SecondaryButton}" Content="Clear Region" Command="{Binding ClearRegionCommand}"/>
+                                    <Button Style="{StaticResource PrimaryButton}" Content="📐 Select VN Text Box..." Command="{Binding SelectRegionCommand}" Margin="0,0,10,0"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="Clear Box" Command="{Binding ClearRegionCommand}"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

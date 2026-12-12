@@ -41,7 +41,7 @@ public class SqliteWordCacheService : IWordCacheService
             await connection.OpenAsync();
 
             const string createSql = @"
-                CREATE TABLE IF NOT EXISTS WordCache (
+                CREATE TABLE IF NOT EXISTS WordCacheV2 (
                     Word TEXT NOT NULL,
                     TargetLanguage TEXT NOT NULL,
                     DictionaryJson TEXT,
@@ -49,7 +49,7 @@ public class SqliteWordCacheService : IWordCacheService
                     LastAccessedUtc TEXT NOT NULL,
                     PRIMARY KEY (Word, TargetLanguage)
                 );
-                CREATE INDEX IF NOT EXISTS IX_WordCache_Word ON WordCache (Word);";
+                CREATE INDEX IF NOT EXISTS IX_WordCacheV2_Word ON WordCacheV2 (Word);";
 
             using var cmd = new SqliteCommand(createSql, connection);
             await cmd.ExecuteNonQueryAsync();
@@ -83,7 +83,7 @@ public class SqliteWordCacheService : IWordCacheService
             await connection.OpenAsync();
 
             const string querySql = @"
-                SELECT DictionaryJson, TranslationJson FROM WordCache
+                SELECT DictionaryJson, TranslationJson FROM WordCacheV2
                 WHERE Word = $word AND TargetLanguage = $targetLang LIMIT 1;";
 
             using var cmd = new SqliteCommand(querySql, connection);
@@ -142,7 +142,7 @@ public class SqliteWordCacheService : IWordCacheService
             await connection.OpenAsync();
 
             const string insertSql = @"
-                INSERT INTO WordCache (Word, TargetLanguage, DictionaryJson, TranslationJson, LastAccessedUtc)
+                INSERT INTO WordCacheV2 (Word, TargetLanguage, DictionaryJson, TranslationJson, LastAccessedUtc)
                 VALUES ($word, $targetLang, $dictJson, $transJson, $now)
                 ON CONFLICT(Word, TargetLanguage) DO UPDATE SET
                     DictionaryJson = excluded.DictionaryJson,
@@ -179,7 +179,7 @@ public class SqliteWordCacheService : IWordCacheService
             using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync();
 
-            using var cmd = new SqliteCommand("DELETE FROM WordCache;", connection);
+            using var cmd = new SqliteCommand("DELETE FROM WordCacheV2;", connection);
             await cmd.ExecuteNonQueryAsync();
         }
         catch
@@ -202,7 +202,7 @@ public class SqliteWordCacheService : IWordCacheService
             using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync();
 
-            using var cmd = new SqliteCommand("SELECT COUNT(*) FROM WordCache;", connection);
+            using var cmd = new SqliteCommand("SELECT COUNT(*) FROM WordCacheV2;", connection);
             var result = await cmd.ExecuteScalarAsync();
             return Convert.ToInt32(result);
         }

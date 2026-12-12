@@ -14,6 +14,7 @@ public partial class TrayViewModel : ObservableObject
     private readonly IWordCacheService _cacheService;
 
     [ObservableProperty] private bool _isLookupEnabled;
+    [ObservableProperty] private bool _useDialogueBoxMode;
     [ObservableProperty] private string _tooltipText = "Visual Novel Detect";
 
     public event Action? RequestOpenSettings;
@@ -30,10 +31,12 @@ public partial class TrayViewModel : ObservableObject
         _cacheService = cacheService;
 
         _isLookupEnabled = _settingsService.CurrentSettings.IsLookupEnabled;
+        _useDialogueBoxMode = _settingsService.CurrentSettings.UseDialogueBoxMode;
         UpdateTooltip();
         _settingsService.SettingsChanged += s =>
         {
             IsLookupEnabled = s.IsLookupEnabled;
+            UseDialogueBoxMode = s.UseDialogueBoxMode;
             UpdateTooltip();
         };
     }
@@ -43,7 +46,8 @@ public partial class TrayViewModel : ObservableObject
         var s = _settingsService.CurrentSettings;
         string hotkey = $"{(s.HotkeyCtrl ? "Ctrl+" : "")}{(s.HotkeyShift ? "Shift+" : "")}{(s.HotkeyAlt ? "Alt+" : "")}{s.HotkeyKey}";
         string status = s.IsLookupEnabled ? "Active" : "Disabled";
-        TooltipText = $"Visual Novel Detect ({status} - {hotkey})";
+        string boxTag = s.UseDialogueBoxMode && s.DialogueRegion != null && !s.DialogueRegion.IsEmpty ? " • VN Box" : "";
+        TooltipText = $"Visual Novel Detect ({status}{boxTag} - {hotkey})";
     }
 
     [RelayCommand]
@@ -53,6 +57,25 @@ public partial class TrayViewModel : ObservableObject
         s.IsLookupEnabled = !s.IsLookupEnabled;
         await _settingsService.SaveSettingsAsync(s);
         IsLookupEnabled = s.IsLookupEnabled;
+        UpdateTooltip();
+    }
+
+    [RelayCommand]
+    private async Task ToggleDialogueBoxModeAsync()
+    {
+        var s = _settingsService.CurrentSettings;
+        bool nextState = !s.UseDialogueBoxMode;
+
+        // If user turns ON Box Mode but hasn't drawn a box yet, immediately open the region selector!
+        if (nextState && (s.DialogueRegion == null || s.DialogueRegion.IsEmpty))
+        {
+            RequestSelectRegion?.Invoke();
+            return;
+        }
+
+        s.UseDialogueBoxMode = nextState;
+        await _settingsService.SaveSettingsAsync(s);
+        UseDialogueBoxMode = s.UseDialogueBoxMode;
         UpdateTooltip();
     }
 

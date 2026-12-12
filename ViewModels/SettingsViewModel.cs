@@ -42,8 +42,10 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _isDefaultPinned;
 
     [ObservableProperty] private bool _useFixedPosition = true;
+    [ObservableProperty] private bool _useDialogueBoxMode = false;
+    [ObservableProperty] private bool _analyzeWordInContext = true;
     [ObservableProperty] private string _fixedPositionSummary = "Upper-right screen corner (Default)";
-    [ObservableProperty] private string _dialogueRegionSummary = "None (Fullscreen/Cursor mode)";
+    [ObservableProperty] private string _dialogueRegionSummary = "Chưa chọn khung (Đang dùng vùng quanh con trỏ)";
     [ObservableProperty] private int _cachedWordsCount;
     [ObservableProperty] private string _statusMessage = string.Empty;
 
@@ -111,9 +113,11 @@ public partial class SettingsViewModel : ObservableObject
         IsDefaultPinned = s.IsDefaultPinned;
 
         UseFixedPosition = s.UseFixedPosition;
+        UseDialogueBoxMode = s.UseDialogueBoxMode;
+        AnalyzeWordInContext = s.AnalyzeWordInContext;
         UpdateFixedPositionSummary(s);
 
-        UpdateRegionSummary(s.DialogueRegion);
+        UpdateRegionSummary(s.DialogueRegion, s.UseDialogueBoxMode);
         RefreshCachedCount();
     }
 
@@ -129,16 +133,22 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private void UpdateRegionSummary(ScreenRegion? region)
+    private void UpdateRegionSummary(ScreenRegion? region, bool isEnabled)
     {
         if (region == null || region.IsEmpty)
         {
-            DialogueRegionSummary = "None (Dynamic cursor box mode)";
+            DialogueRegionSummary = "Chưa chọn khung — đang quét quanh con trỏ chuột (Cursor mode)";
         }
         else
         {
-            DialogueRegionSummary = $"X: {region.X}, Y: {region.Y}, W: {region.Width}, H: {region.Height}";
+            string state = isEnabled ? "✅ ĐANG BẬT (VN Box Mode)" : "⏸ ĐÃ TẮT (Chỉ quét quanh con trỏ)";
+            DialogueRegionSummary = $"{state}  •  X: {region.X}, Y: {region.Y}  ({region.Width} × {region.Height} px)";
         }
+    }
+
+    partial void OnUseDialogueBoxModeChanged(bool value)
+    {
+        UpdateRegionSummary(_settingsService.CurrentSettings.DialogueRegion, value);
     }
 
     [RelayCommand]
@@ -231,6 +241,8 @@ public partial class SettingsViewModel : ObservableObject
         s.IsDefaultPinned = IsDefaultPinned;
 
         s.UseFixedPosition = UseFixedPosition;
+        s.UseDialogueBoxMode = UseDialogueBoxMode;
+        s.AnalyzeWordInContext = AnalyzeWordInContext;
 
         await _settingsService.SaveSettingsAsync(s);
         StatusMessage = "Settings saved successfully!";
@@ -269,9 +281,11 @@ public partial class SettingsViewModel : ObservableObject
     {
         var s = _settingsService.CurrentSettings;
         s.DialogueRegion = null;
+        s.UseDialogueBoxMode = false;
+        UseDialogueBoxMode = false;
         await _settingsService.SaveSettingsAsync(s);
-        UpdateRegionSummary(null);
-        StatusMessage = "Dialogue region cleared.";
+        UpdateRegionSummary(null, false);
+        StatusMessage = "VN Text Box region cleared.";
     }
 }
 

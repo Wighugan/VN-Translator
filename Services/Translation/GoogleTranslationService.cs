@@ -1,5 +1,4 @@
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using VisualNovelDetect.Models;
@@ -12,13 +11,12 @@ public class GoogleTranslationService : ITranslationService
     private readonly HttpClient _httpClient;
     private readonly ISettingsService _settingsService;
 
-    private const string ChromeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+    private const string ChromeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
     public GoogleTranslationService(HttpClient httpClient, ISettingsService settingsService)
     {
         _httpClient = httpClient;
         _settingsService = settingsService;
-
         ConfigureDefaultHeaders();
     }
 
@@ -49,8 +47,8 @@ public class GoogleTranslationService : ITranslationService
         string tl = string.IsNullOrWhiteSpace(targetLanguage) ? "vi" : targetLanguage.Trim().ToLowerInvariant();
         string sl = string.IsNullOrWhiteSpace(sourceLanguage) ? "auto" : sourceLanguage.Trim().ToLowerInvariant();
 
-        // 1. Translate word
-        var wordTask = TranslateTextAsync(word, tl, sl, ct);
+        // 1. Rich word translation (primary + dt=at alternatives + dt=bd bilingual dictionary)
+        var richWordTask = TranslateWordRichAsync(word, tl, sl, ct);
 
         // 2. Translate context sentence in parallel if present
         Task<string?>? sentenceTask = null;
@@ -61,26 +59,76 @@ public class GoogleTranslationService : ITranslationService
             sentenceTask = TranslateTextAsync(surroundingSentence!, tl, sl, ct);
         }
 
-        await Task.WhenAll(wordTask, sentenceTask ?? Task.FromResult<string?>(null));
+        await Task.WhenAll(richWordTask, sentenceTask ?? Task.FromResult<string?>(null));
 
-        string? translatedWord = await wordTask;
+        var richWord = await richWordTask;
         string? translatedSentence = sentenceTask != null ? await sentenceTask : null;
 
-        // If word translation returned empty, fallback to sentence translation or original word
-        if (string.IsNullOrWhiteSpace(translatedWord) && string.IsNullOrWhiteSpace(translatedSentence))
+        if (richWord == null && string.IsNullOrWhiteSpace(translatedSentence))
         {
             return null;
         }
 
-        return new TranslationResult
+        var result = richWord ?? new TranslationResult
         {
             OriginalWord = word,
-            TranslatedWord = !string.IsNullOrWhiteSpace(translatedWord) ? translatedWord : word,
-            SentenceContextOriginal = surroundingSentence,
-            SentenceContextTranslated = translatedSentence,
+            TranslatedWord = word,
             SourceLanguage = sl,
             TargetLanguage = tl
         };
+
+        result.SentenceContextOriginal = surroundingSentence;
+        result.SentenceContextTranslated = translatedSentence?.Normalize(NormalizationForm.FormC);
+
+        return result;
+    }
+
+    private async Task<TranslationResult?> TranslateWordRichAsync(
+        string word,
+        string targetLanguage,
+        string sourceLanguage,
+        CancellationToken ct)
+    {
+        var settings = _settingsService.CurrentSettings;
+
+        // Tier 1: Cloud API if configured
+        if (!string.IsNullOrWhiteSpace(settings.GoogleTranslateApiKey))
+        {
+            var cloudTrans = await TranslateCloudApiAsync(word, targetLanguage, sourceLanguage, settings.GoogleTranslateApiKey, ct);
+            if (!string.IsNullOrWhiteSpace(cloudTrans))
+            {
+                return new TranslationResult
+                {
+                    OriginalWord = word,
+                    TranslatedWord = cloudTrans.Normalize(NormalizationForm.FormC),
+                    SourceLanguage = sourceLanguage,
+                    TargetLanguage = targetLanguage
+                };
+            }
+        }
+
+        // Tier 2: Google Translate Web rich endpoint (dict-chrome-ex with dt=t, dt=at, dt=bd)
+        var richPrimary = await TranslateGoogleWebRichAsync(word, targetLanguage, sourceLanguage, "dict-chrome-ex", ct);
+        if (richPrimary != null) return richPrimary;
+
+        // Tier 3: Google Translate Web rich endpoint (gtx)
+        var richSecondary = await TranslateGoogleWebRichAsync(word, targetLanguage, sourceLanguage, "gtx", ct);
+        if (richSecondary != null) return richSecondary;
+
+        // Tier 4: MyMemory fallback
+        var myMem = await TranslateMyMemoryAsync(word, targetLanguage, sourceLanguage, ct);
+        if (!string.IsNullOrWhiteSpace(myMem))
+        {
+            return new TranslationResult
+            {
+                OriginalWord = word,
+                TranslatedWord = myMem.Normalize(NormalizationForm.FormC),
+                SourceLanguage = sourceLanguage,
+                TargetLanguage = targetLanguage
+            };
+        }
+
+        return null;
     }
 
     public async Task<string?> TranslateTextAsync(
@@ -101,35 +149,172 @@ public class GoogleTranslationService : ITranslationService
             var cloudResult = await TranslateCloudApiAsync(text, tl, sl, settings.GoogleTranslateApiKey, ct);
             if (!string.IsNullOrWhiteSpace(cloudResult))
             {
-                return cloudResult;
+                return cloudResult.Normalize(NormalizationForm.FormC);
             }
         }
 
-        // Tier 2: Primary Google Translate Web (dict-chrome-ex client ID)
-        var primaryWebResult = await TranslateGoogleWebAsync(text, tl, sl, "dict-chrome-ex", ct);
+        // Tier 2: Primary Google Translate Web (dict-chrome-ex)
+        var primaryWebResult = await TranslateGoogleWebSimpleAsync(text, tl, sl, "dict-chrome-ex", ct);
         if (!string.IsNullOrWhiteSpace(primaryWebResult))
         {
-            return primaryWebResult;
+            return primaryWebResult.Normalize(NormalizationForm.FormC);
         }
 
-        // Tier 3: Secondary Google Translate Web (gtx client ID)
-        var secondaryWebResult = await TranslateGoogleWebAsync(text, tl, sl, "gtx", ct);
+        // Tier 3: Secondary Google Translate Web (gtx)
+        var secondaryWebResult = await TranslateGoogleWebSimpleAsync(text, tl, sl, "gtx", ct);
         if (!string.IsNullOrWhiteSpace(secondaryWebResult))
         {
-            return secondaryWebResult;
+            return secondaryWebResult.Normalize(NormalizationForm.FormC);
         }
 
         // Tier 4: MyMemory API Fallback
         var myMemoryResult = await TranslateMyMemoryAsync(text, tl, sl, ct);
         if (!string.IsNullOrWhiteSpace(myMemoryResult))
         {
-            return myMemoryResult;
+            return myMemoryResult.Normalize(NormalizationForm.FormC);
         }
 
         return null;
     }
 
-    private async Task<string?> TranslateGoogleWebAsync(
+    private async Task<TranslationResult?> TranslateGoogleWebRichAsync(
+        string word,
+        string targetLanguage,
+        string sourceLanguage,
+        string clientType,
+        CancellationToken ct)
+    {
+        try
+        {
+            string encodedText = Uri.EscapeDataString(word);
+            string url = $"https://translate.googleapis.com/translate_a/single?client={clientType}&sl={sourceLanguage}&tl={targetLanguage}&dt=t&dt=at&dt=bd&q={encodedText}";
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.ParseAdd(ChromeUserAgent);
+            req.Headers.Referrer = new Uri("https://translate.google.com/");
+
+            using var resp = await _httpClient.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            string json = await resp.Content.ReadAsStringAsync(ct);
+            if (string.IsNullOrWhiteSpace(json) || !json.TrimStart().StartsWith("["))
+                return null;
+
+            return ParseRichTranslationJson(word, sourceLanguage, targetLanguage, json);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static TranslationResult? ParseRichTranslationJson(
+        string word,
+        string sourceLanguage,
+        string targetLanguage,
+        string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
+                return null;
+
+            // 1. Primary translation from root[0]
+            string primary = string.Empty;
+            if (root[0].ValueKind == JsonValueKind.Array)
+            {
+                var sb = new StringBuilder();
+                foreach (var seg in root[0].EnumerateArray())
+                {
+                    if (seg.ValueKind == JsonValueKind.Array && seg.GetArrayLength() > 0 && seg[0].ValueKind == JsonValueKind.String)
+                    {
+                        string? part = seg[0].GetString();
+                        if (!string.IsNullOrEmpty(part)) sb.Append(part);
+                    }
+                }
+                primary = sb.ToString().Trim().Normalize(NormalizationForm.FormC);
+            }
+
+            if (string.IsNullOrWhiteSpace(primary))
+                return null;
+
+            var result = new TranslationResult
+            {
+                OriginalWord = word,
+                TranslatedWord = primary,
+                SourceLanguage = sourceLanguage,
+                TargetLanguage = targetLanguage
+            };
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primary };
+
+            // 2. Alternate translations from root[5] (dt=at) — often contains modern contextual translations (e.g. "cứng nhắc", "tính phí")
+            if (root.GetArrayLength() > 5 && root[5].ValueKind == JsonValueKind.Array)
+            {
+                foreach (var block in root[5].EnumerateArray())
+                {
+                    if (block.ValueKind != JsonValueKind.Array || block.GetArrayLength() < 3) continue;
+                    var altList = block[2];
+                    if (altList.ValueKind != JsonValueKind.Array) continue;
+
+                    foreach (var altItem in altList.EnumerateArray())
+                    {
+                        if (altItem.ValueKind == JsonValueKind.Array && altItem.GetArrayLength() > 0 && altItem[0].ValueKind == JsonValueKind.String)
+                        {
+                            string alt = (altItem[0].GetString() ?? string.Empty).Trim().Normalize(NormalizationForm.FormC);
+                            if (!string.IsNullOrWhiteSpace(alt) &&
+                                !alt.Equals(word, StringComparison.OrdinalIgnoreCase) &&
+                                seen.Add(alt))
+                            {
+                                result.AlternativeTranslations.Add(alt);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Bilingual dictionary translations grouped by POS from root[1] (dt=bd)
+            if (root.GetArrayLength() > 1 && root[1].ValueKind == JsonValueKind.Array)
+            {
+                foreach (var posBlock in root[1].EnumerateArray())
+                {
+                    if (posBlock.ValueKind != JsonValueKind.Array || posBlock.GetArrayLength() < 2) continue;
+                    string pos = posBlock[0].ValueKind == JsonValueKind.String ? (posBlock[0].GetString() ?? string.Empty).Trim() : string.Empty;
+                    var wordsArr = posBlock[1];
+                    if (string.IsNullOrWhiteSpace(pos) || wordsArr.ValueKind != JsonValueKind.Array) continue;
+
+                    if (!result.TranslationsByPos.TryGetValue(pos, out var posList))
+                    {
+                        posList = new List<string>();
+                        result.TranslationsByPos[pos] = posList;
+                    }
+
+                    foreach (var w in wordsArr.EnumerateArray())
+                    {
+                        if (w.ValueKind != JsonValueKind.String) continue;
+                        string t = (w.GetString() ?? string.Empty).Trim().Normalize(NormalizationForm.FormC);
+                        if (string.IsNullOrWhiteSpace(t)) continue;
+
+                        if (!posList.Contains(t, StringComparer.OrdinalIgnoreCase))
+                            posList.Add(t);
+
+                        if (!t.Equals(word, StringComparison.OrdinalIgnoreCase) && seen.Add(t))
+                            result.AlternativeTranslations.Add(t);
+                    }
+                }
+            }
+
+            return result;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> TranslateGoogleWebSimpleAsync(
         string text,
         string targetLanguage,
         string sourceLanguage,
@@ -163,7 +348,7 @@ public class GoogleTranslationService : ITranslationService
                     var sb = new StringBuilder();
                     foreach (var seg in segments.EnumerateArray())
                     {
-                        if (seg.ValueKind == JsonValueKind.Array && seg.GetArrayLength() > 0)
+                        if (seg.ValueKind == JsonValueKind.Array && seg.GetArrayLength() > 0 && seg[0].ValueKind == JsonValueKind.String)
                         {
                             string? part = seg[0].GetString();
                             if (!string.IsNullOrEmpty(part))
@@ -215,7 +400,7 @@ public class GoogleTranslationService : ITranslationService
             {
                 string? translated = textElem.GetString();
                 if (!string.IsNullOrWhiteSpace(translated) &&
-                    !translated.StartsWith("'", StringComparison.Ordinal)) // MyMemory error message check
+                    !translated.StartsWith("'", StringComparison.Ordinal))
                 {
                     return System.Net.WebUtility.HtmlDecode(translated.Trim());
                 }

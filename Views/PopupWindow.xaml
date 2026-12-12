@@ -15,10 +15,10 @@
         ShowInTaskbar="False"
         Width="{Binding PopupWidth, Mode=TwoWay}"
         Height="{Binding PopupHeight, Mode=TwoWay}"
-        MinWidth="320"
-        MinHeight="220"
+        MinWidth="340"
+        MinHeight="240"
         MaxWidth="900"
-        MaxHeight="900"
+        MaxHeight="920"
         KeyDown="Window_KeyDown"
         MouseEnter="Window_MouseEnter"
         MouseLeave="Window_MouseLeave">
@@ -81,7 +81,7 @@
             </Setter>
         </Style>
 
-        <!-- Apply Sleek Dark ScrollBar to all ScrollViews in this Window -->
+        <!-- Apply Sleek Dark ScrollBar to all ScrollViewers in this Window -->
         <Style TargetType="{x:Type ScrollBar}">
             <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
@@ -161,13 +161,11 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- 0: Header -->
                     <RowDefinition Height="Auto"/> <!-- 1: Loading / Error -->
-                    <RowDefinition Height="Auto"/> <!-- 2: Detected Idiom / Phrasal Verb -->
-                    <RowDefinition Height="Auto"/> <!-- 3: Google Translation -->
-                    <RowDefinition Height="*"/>    <!-- 4: Cambridge Dictionary Definitions -->
+                    <RowDefinition Height="*"/>    <!-- 2: Scrollable Content (Idiom + Translation + In-Context + Dictionary) -->
                 </Grid.RowDefinitions>
 
                 <!-- 1. Header: Word, IPA, POS Badge, Controls -->
-                <Grid Grid.Row="0">
+                <Grid Grid.Row="0" Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
@@ -198,27 +196,64 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- IPA Phonetic & Audio -->
-                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                        <!-- IPA Phonetic, Audio & Cambridge Web Link -->
+                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding PhoneticIpa}"
                                        FontSize="12"
                                        Foreground="#94A3B8"
                                        FontFamily="Segoe UI"
+                                       VerticalAlignment="Center"
                                        Visibility="{Binding HasPhoneticIpa, Converter={StaticResource BoolToVis}}"/>
 
                             <!-- Audio Play Button -->
                             <Button Style="{StaticResource IconButton}"
                                     Command="{Binding PlayAudioCommand}"
-                                    Margin="6,-2,0,0"
+                                    Margin="5,-1,0,0"
                                     ToolTip="Play pronunciation"
                                     Visibility="{Binding HasAudio, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="🔊" FontSize="12"/>
                             </Button>
+
+                            <!-- Direct Cambridge Web Link -->
+                            <Button Style="{StaticResource IconButton}"
+                                    Command="{Binding OpenCambridgeWebCommand}"
+                                    Margin="4,-1,0,0"
+                                    Padding="4,1"
+                                    ToolTip="Open official Cambridge Dictionary web page">
+                                <TextBlock Text="🌐 Cambridge" FontSize="10.5" Foreground="#64748B"/>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Right: Action Buttons (Move Handle, Copy, Pin, Close) -->
+                    <!-- Right: Action Buttons (VN Box, Move Handle, Copy, Pin, Close) -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                        <!-- Optional VN Text Box Quick Toggle -->
+                        <Button Command="{Binding ToggleDialogueBoxModeCommand}"
+                                ToolTip="Toggle VN Text Box Mode (click to turn ON/OFF full dialogue box reading)"
+                                Background="{Binding BoxButtonBackground}"
+                                BorderBrush="{Binding BoxButtonBorder}"
+                                BorderThickness="1"
+                                Cursor="Hand"
+                                Padding="6,3"
+                                Margin="0,0,4,0"
+                                Focusable="False">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="4"
+                                            Padding="{TemplateBinding Padding}">
+                                        <TextBlock Text="{Binding BoxButtonText}"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{Binding BoxButtonForeground}"
+                                                   VerticalAlignment="Center"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+
                         <!-- Move Handle Button/Arrow -->
                         <Border x:Name="MoveHandle"
                                 Cursor="SizeAll"
@@ -231,8 +266,8 @@
                                 ToolTip="Click and drag to move popup anywhere on screen"
                                 PreviewMouseLeftButtonDown="MoveHandle_MouseDown">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="✥" FontSize="12" Foreground="#38BDF8" FontWeight="Bold"/>
-                                <TextBlock Text=" Move" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                <TextBlock Text="✥" FontSize="11.5" Foreground="#38BDF8" FontWeight="Bold"/>
+                                <TextBlock Text=" Move" FontSize="10" Foreground="#94A3B8" VerticalAlignment="Center" Margin="2,0,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -240,10 +275,10 @@
                         <Button Style="{StaticResource IconButton}"
                                 Command="{Binding CopyDefinitionCommand}"
                                 ToolTip="Copy definition">
-                            <TextBlock Text="📋" FontSize="13"/>
+                            <TextBlock Text="📋" FontSize="12.5"/>
                         </Button>
 
-                        <!-- Pin Button: clearly displays pinned state and stops auto-dismissal -->
+                        <!-- Pin Button -->
                         <Button Command="{Binding TogglePinCommand}"
                                 ToolTip="Pin popup (prevent auto-dismissal)"
                                 Background="{Binding PinButtonBackground}"
@@ -261,7 +296,7 @@
                                             CornerRadius="4"
                                             Padding="{TemplateBinding Padding}">
                                         <TextBlock Text="{Binding PinButtonText}"
-                                                   FontSize="10.5"
+                                                   FontSize="10"
                                                    FontWeight="SemiBold"
                                                    Foreground="{Binding PinButtonForeground}"
                                                    VerticalAlignment="Center"/>
@@ -280,9 +315,9 @@
                 </Grid>
 
                 <!-- 2. Loading State / Progress -->
-                <StackPanel Grid.Row="1" Margin="0,8,0,0" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
+                <StackPanel Grid.Row="1" Margin="0,4,0,6" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
                     <ProgressBar IsIndeterminate="True" Height="2" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0"/>
-                    <TextBlock Text="Fetching definition &amp; translation..."
+                    <TextBlock Text="Reading sentence, analyzing context &amp; fetching definitions..."
                                FontSize="11"
                                Foreground="#64748B"
                                Margin="0,4,0,0"
@@ -291,7 +326,7 @@
 
                 <!-- 2b. Error State -->
                 <Border Grid.Row="1"
-                        Margin="0,8,0,0"
+                        Margin="0,4,0,6"
                         Background="#2D1515"
                         BorderBrush="#7F1D1D"
                         BorderThickness="1"
@@ -307,299 +342,416 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 2c. Section: Detected Idiom / Phrasal Verb -->
-                <Border Grid.Row="2"
-                        Margin="0,8,0,0"
-                        Background="#1E1C12"
-                        BorderBrush="#D97706"
-                        BorderThickness="1.2"
-                        CornerRadius="8"
-                        Padding="10,8"
-                        Visibility="{Binding HasDetectedIdiom, Converter={StaticResource BoolToVis}}">
+                <!-- 3. Scrollable Main Body -->
+                <ScrollViewer Grid.Row="2"
+                              VerticalScrollBarVisibility="Auto"
+                              CanContentScroll="False"
+                              Padding="0,0,6,8">
                     <StackPanel>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="#B45309" CornerRadius="3" Padding="5,1">
-                                <TextBlock Text="🎯 IDIOM / PHRASAL VERB"
-                                           FontSize="9.5"
-                                           FontWeight="Bold"
-                                           Foreground="#FFFFFF"/>
-                            </Border>
-                            <TextBlock Text="{Binding DetectedIdiomPhrase}"
-                                       FontSize="14"
-                                       FontWeight="Bold"
-                                       Foreground="#FDE68A"
-                                       Margin="8,0,0,0"
-                                       VerticalAlignment="Center"/>
-                        </StackPanel>
 
-                        <!-- Idiom Meaning / Definition -->
-                        <TextBlock Text="{Binding DetectedIdiomMeaning}"
-                                   FontSize="12"
-                                   Foreground="#F1F5F9"
-                                   Margin="0,4,0,0"
-                                   TextWrapping="Wrap"/>
+                        <!-- A. Detected Idiom / Phrasal Verb -->
+                        <Border Margin="0,2,0,8"
+                                Background="#1E1C12"
+                                BorderBrush="#D97706"
+                                BorderThickness="1.2"
+                                CornerRadius="8"
+                                Padding="10,8"
+                                Visibility="{Binding HasDetectedIdiom, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Background="#B45309" CornerRadius="3" Padding="5,1">
+                                        <TextBlock Text="🎯 IDIOM / PHRASAL VERB"
+                                                   FontSize="9.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="#FFFFFF"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding DetectedIdiomPhrase}"
+                                               FontSize="14"
+                                               FontWeight="Bold"
+                                               Foreground="#FDE68A"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
 
-                        <!-- Idiom Translation -->
-                        <Border Margin="0,5,0,0"
-                                Background="#0F172A"
+                                <TextBlock Text="{Binding DetectedIdiomMeaning}"
+                                           FontSize="12"
+                                           Foreground="#F1F5F9"
+                                           Margin="0,4,0,0"
+                                           TextWrapping="Wrap"/>
+
+                                <Border Margin="0,5,0,0"
+                                        Background="#0F172A"
+                                        BorderBrush="#334155"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="6,3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Dịch: " FontSize="11" FontWeight="SemiBold" Foreground="#64748B"/>
+                                        <TextBlock Text="{Binding DetectedIdiomTranslation}"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#38BDF8"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- B. Google Translate Section (Primary + Alternative Translations) -->
+                        <Border Margin="0,2,0,8"
+                                Background="#1E293B"
                                 BorderBrush="#334155"
                                 BorderThickness="1"
-                                CornerRadius="4"
-                                Padding="6,3">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Dịch: "
-                                           FontSize="11"
-                                           FontWeight="SemiBold"
-                                           Foreground="#64748B"/>
-                                <TextBlock Text="{Binding DetectedIdiomTranslation}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="#38BDF8"
-                                           TextWrapping="Wrap"/>
+                                CornerRadius="8"
+                                Padding="10,8"
+                                Visibility="{Binding HasTranslation, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Background="#2563EB" CornerRadius="3" Padding="5,1">
+                                            <TextBlock Text="{Binding TargetLanguageDisplay}"
+                                                       FontSize="10"
+                                                       FontWeight="Bold"
+                                                       Foreground="#FFFFFF"/>
+                                        </Border>
+                                        <TextBlock Text="GOOGLE TRANSLATE"
+                                                   FontSize="9.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="#64748B"
+                                                   Margin="6,0,0,0"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding TranslatedWord}"
+                                               FontSize="15"
+                                               FontWeight="SemiBold"
+                                               Foreground="#FACC15"
+                                               Margin="10,0,0,0"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"/>
+                                </Grid>
+
+                                <!-- Alternative Translations (More translations, just like Google Translate Web) -->
+                                <TextBlock Margin="0,4,0,0"
+                                           FontSize="11.5"
+                                           Foreground="#94A3B8"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding HasAlternatives, Converter={StaticResource BoolToVis}}">
+                                    <Run Text="Nghĩa khác: " Foreground="#64748B" FontWeight="SemiBold"/>
+                                    <Run Text="{Binding AlternativeTranslationsDisplay, Mode=OneWay}" Foreground="#CBD5E1"/>
+                                </TextBlock>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
-                </Border>
 
-                <!-- 3. Section 1: Translation (Google Translate) -->
-                <Border Grid.Row="3"
-                        Margin="0,8,0,0"
-                        Background="#1E293B"
-                        BorderBrush="#334155"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10,8"
-                        Visibility="{Binding HasTranslation, Converter={StaticResource BoolToVis}}">
-                    <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+                        <!-- C. In-Context Word Meaning Analysis Card (Full Sentence + Sense in Context) -->
+                        <Border Margin="0,0,0,8"
+                                Background="#0D2231"
+                                BorderBrush="#0EA5E9"
+                                BorderThickness="1.1"
+                                CornerRadius="8"
+                                Padding="10,8"
+                                Visibility="{Binding HasContextualAnalysis, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <!-- Header Row -->
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                            <!-- Language Badge & Header -->
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="#2563EB" CornerRadius="3" Padding="5,1">
-                                    <TextBlock Text="{Binding TargetLanguageDisplay}"
-                                               FontSize="10"
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Background="#0369A1" CornerRadius="3" Padding="5,1">
+                                            <TextBlock Text="🔍 NGHĨA TRONG CÂU"
+                                                       FontSize="9.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="#FFFFFF"/>
+                                        </Border>
+                                        <Border Margin="6,0,0,0"
+                                                Background="#065F46"
+                                                CornerRadius="3"
+                                                Padding="5,1"
+                                                Visibility="{Binding IsFromDialogueBox, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="📐 VN BOX"
+                                                       FontSize="9"
+                                                       FontWeight="Bold"
+                                                       Foreground="#A7F3D0"/>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Quick Re-select Box link -->
+                                    <Button Grid.Column="1"
+                                            Style="{StaticResource IconButton}"
+                                            Command="{Binding SelectDialogueBoxRegionCommand}"
+                                            Padding="4,1"
+                                            ToolTip="Select or redraw Visual Novel dialogue box region">
+                                        <TextBlock Text="Chọn khung..." FontSize="10" Foreground="#38BDF8"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Exact Meaning of Word in This Sentence -->
+                                <StackPanel Orientation="Horizontal"
+                                            Margin="0,0,0,4"
+                                            Visibility="{Binding HasContextualWordMeaning, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding Word, StringFormat='“{0}” trong câu này → '}"
+                                               FontSize="12"
+                                               Foreground="#94A3B8"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding ContextualWordMeaning}"
+                                               FontSize="13.5"
                                                FontWeight="Bold"
-                                               Foreground="#FFFFFF"/>
-                                </Border>
-                                <TextBlock Text="GOOGLE TRANSLATE"
-                                           FontSize="9.5"
-                                           FontWeight="Bold"
-                                           Foreground="#64748B"
-                                           Margin="6,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
+                                               Foreground="#38BDF8"
+                                               VerticalAlignment="Center"/>
+                                    <Border Margin="6,0,0,0"
+                                            Background="#1E293B"
+                                            CornerRadius="3"
+                                            Padding="4,1"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding HasContextualPos, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding ContextualPartOfSpeech}"
+                                                   FontSize="9.5"
+                                                   Foreground="#7DD3FC"/>
+                                    </Border>
+                                </StackPanel>
 
-                            <!-- Translated Word -->
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding TranslatedWord}"
-                                       FontSize="15"
-                                       FontWeight="SemiBold"
-                                       Foreground="#FACC15"
-                                       Margin="10,0,0,0"
-                                       VerticalAlignment="Center"
-                                       TextWrapping="Wrap"/>
-                        </Grid>
-
-                        <!-- Surrounding Sentence Translation Context -->
-                        <Border Margin="0,6,0,0"
-                                Padding="8,5"
-                                Background="#0F172A"
-                                CornerRadius="6"
-                                Visibility="{Binding HasSentenceTranslation, Converter={StaticResource BoolToVis}}">
-                            <StackPanel>
-                                <TextBlock Text="Dialogue Sentence:"
-                                           FontSize="10"
-                                           FontWeight="SemiBold"
-                                           Foreground="#64748B"/>
-                                <TextBlock Text="{Binding SentenceContextTranslated}"
+                                <!-- Translated Explanation of Matched Sense -->
+                                <TextBlock Text="{Binding ContextualDefinitionTranslated}"
                                            FontSize="12"
-                                           Foreground="#E2E8F0"
-                                           Margin="0,2,0,0"
-                                           TextWrapping="Wrap"/>
+                                           Foreground="#F1F5F9"
+                                           LineHeight="16.5"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,3"
+                                           Visibility="{Binding HasContextualDefinitionTranslated, Converter={StaticResource BoolToVis}}"/>
+
+                                <!-- English Sense & Synonyms -->
+                                <TextBlock Text="{Binding ContextualDefinitionEn}"
+                                           FontSize="11"
+                                           Foreground="#94A3B8"
+                                           FontStyle="Italic"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,4"
+                                           Visibility="{Binding HasContextualDefinitionEn, Converter={StaticResource BoolToVis}}"/>
+
+                                <TextBlock FontSize="11"
+                                           Foreground="#7DD3FC"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,5"
+                                           Visibility="{Binding HasContextualSynonyms, Converter={StaticResource BoolToVis}}">
+                                    <Run Text="Synonyms: " Foreground="#64748B" FontWeight="SemiBold"/>
+                                    <Run Text="{Binding ContextualSynonymsDisplay, Mode=OneWay}"/>
+                                </TextBlock>
+
+                                <!-- Full Original + Translated Sentence Box -->
+                                <Border Background="#091521"
+                                        BorderBrush="#1E3A5F"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="8,5">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SentenceContextOriginal}"
+                                                   FontSize="11.5"
+                                                   Foreground="#94A3B8"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="{Binding HasSentenceOriginal, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{Binding SentenceContextTranslated}"
+                                                   FontSize="12"
+                                                   Foreground="#E2E8F0"
+                                                   FontWeight="Medium"
+                                                   Margin="0,3,0,0"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="{Binding HasSentenceTranslation, Converter={StaticResource BoolToVis}}"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
-                </Border>
 
-                <!-- 4. Section 2: Cambridge Dictionary Definitions & Senses -->
-                <Border Grid.Row="4"
-                        Margin="0,8,0,0"
-                        Visibility="{Binding HasDefinitions, Converter={StaticResource BoolToVis}}">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-
-                        <TextBlock Grid.Row="0"
-                                   Text="CAMBRIDGE EXPLANATIONS"
-                                   FontSize="10"
-                                   FontWeight="Bold"
-                                   Foreground="#64748B"
-                                   Margin="0,0,0,5"/>
-
-                        <ScrollViewer Grid.Row="1"
-                                      VerticalScrollBarVisibility="Auto"
-                                      CanContentScroll="False"
-                                      Padding="0,0,6,0">
+                        <!-- Fallback Sentence Box (when Contextual Analysis is OFF but sentence translation is ON) -->
+                        <Border Margin="0,0,0,8"
+                                Padding="8,6"
+                                Background="#0F172A"
+                                BorderBrush="#1E293B"
+                                BorderThickness="1"
+                                CornerRadius="6">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasContextualAnalysis}" Value="False"/>
+                                                <Condition Binding="{Binding HasSentenceTranslation}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
                             <StackPanel>
-                                <!-- Rich Senses (when available) -->
-                                <ItemsControl ItemsSource="{Binding Senses}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,0,0,6"
-                                                    Background="#141E33"
-                                                    BorderBrush="#1E293B"
-                                                    BorderThickness="1"
-                                                    CornerRadius="6"
-                                                    Padding="9,7">
-                                                <StackPanel>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                                                        <!-- Part of speech pill if specific -->
-                                                        <Border Background="#1E293B"
-                                                                CornerRadius="3"
-                                                                Padding="4,1"
-                                                                Margin="0,0,4,0"
-                                                                Visibility="{Binding HasPartOfSpeech, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="{Binding PartOfSpeech}"
-                                                                       FontSize="9.5"
-                                                                       FontWeight="SemiBold"
-                                                                       Foreground="#38BDF8"/>
-                                                        </Border>
-
-                                                        <!-- Grammar tag (e.g. [ C ], [ T ], [ I ]) -->
-                                                        <Border Background="#0F172A"
-                                                                CornerRadius="3"
-                                                                Padding="4,1"
-                                                                Margin="0,0,4,0"
-                                                                Visibility="{Binding HasGrammar, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="{Binding Grammar}"
-                                                                       FontSize="9.5"
-                                                                       Foreground="#A78BFA"/>
-                                                        </Border>
-
-                                                        <!-- CEFR badge (e.g. B1, B2, C1) -->
-                                                        <Border Background="#064E3B"
-                                                                CornerRadius="3"
-                                                                Padding="4,1"
-                                                                Visibility="{Binding HasCefr, Converter={StaticResource BoolToVis}}">
-                                                            <TextBlock Text="{Binding CefrLevel}"
-                                                                       FontSize="9.5"
-                                                                       FontWeight="Bold"
-                                                                       Foreground="#34D399"/>
-                                                        </Border>
-                                                    </StackPanel>
-
-                                                    <!-- Definition text -->
-                                                    <TextBlock Text="{Binding Definition}"
-                                                               FontSize="12.5"
-                                                               Foreground="#E2E8F0"
-                                                               LineHeight="17"
-                                                               TextWrapping="Wrap"/>
-
-                                                    <!-- Examples for this sense -->
-                                                    <ItemsControl ItemsSource="{Binding Examples}" Margin="0,4,0,0">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate>
-                                                                <Border Margin="0,2,0,2"
-                                                                        Padding="6,3"
-                                                                        BorderBrush="#38BDF8"
-                                                                        BorderThickness="2,0,0,0"
-                                                                        Background="#0F1E36">
-                                                                    <TextBlock Text="{Binding StringFormat='&quot;{0}&quot;'}"
-                                                                               FontSize="11.5"
-                                                                               FontStyle="Italic"
-                                                                               Foreground="#94A3B8"
-                                                                               TextWrapping="Wrap"/>
-                                                                </Border>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <!-- Flat Definitions Fallback (if Senses is empty) -->
-                                <ItemsControl ItemsSource="{Binding Definitions}">
-                                    <ItemsControl.Style>
-                                        <Style TargetType="ItemsControl">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HasSenses}" Value="False">
-                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ItemsControl.Style>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,0,0,6"
-                                                    Background="#141E33"
-                                                    BorderBrush="#1E293B"
-                                                    BorderThickness="1"
-                                                    CornerRadius="6"
-                                                    Padding="9,7">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                    </Grid.ColumnDefinitions>
-
-                                                    <TextBlock Text="•"
-                                                               FontSize="13"
-                                                               Foreground="#38BDF8"
-                                                               Margin="0,0,6,0"/>
-
-                                                    <TextBlock Grid.Column="1"
-                                                               Text="{Binding}"
-                                                               FontSize="12.5"
-                                                               Foreground="#E2E8F0"
-                                                               LineHeight="17"
-                                                               TextWrapping="Wrap"/>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <!-- Flat Examples Fallback -->
-                                <ItemsControl ItemsSource="{Binding ExampleSentences}" Margin="0,2,0,0">
-                                    <ItemsControl.Style>
-                                        <Style TargetType="ItemsControl">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HasSenses}" Value="False">
-                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ItemsControl.Style>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,0,0,4"
-                                                    Padding="8,4"
-                                                    BorderBrush="#38BDF8"
-                                                    BorderThickness="2,0,0,0"
-                                                    Background="#0F1E36">
-                                                <TextBlock Text="{Binding StringFormat='&quot;{0}&quot;'}"
-                                                           FontSize="11.5"
-                                                           FontStyle="Italic"
-                                                           Foreground="#94A3B8"
-                                                           TextWrapping="Wrap"/>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <TextBlock Text="Dialogue Sentence:" FontSize="10" FontWeight="SemiBold" Foreground="#64748B"/>
+                                <TextBlock Text="{Binding SentenceContextTranslated}" FontSize="12" Foreground="#E2E8F0" Margin="0,2,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
+                        </Border>
+
+                        <!-- D. Dictionary Explanations & Senses -->
+                        <StackPanel Visibility="{Binding HasDefinitions, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding DictionarySourceDisplay}"
+                                       FontSize="10"
+                                       FontWeight="Bold"
+                                       Foreground="#64748B"
+                                       Margin="0,2,0,5"/>
+
+                            <!-- Rich Senses -->
+                            <ItemsControl ItemsSource="{Binding Senses}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,6"
+                                                Background="#141E33"
+                                                BorderBrush="#1E293B"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="9,7">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                    <!-- Context Match Badge -->
+                                                    <Border Background="#065F46"
+                                                            CornerRadius="3"
+                                                            Padding="5,1"
+                                                            Margin="0,0,5,0"
+                                                            Visibility="{Binding IsContextMatch, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="✓ Match câu"
+                                                                   FontSize="9.5"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="#6EE7B7"/>
+                                                    </Border>
+
+                                                    <!-- Part of speech pill -->
+                                                    <Border Background="#1E293B"
+                                                            CornerRadius="3"
+                                                            Padding="4,1"
+                                                            Margin="0,0,4,0"
+                                                            Visibility="{Binding HasPartOfSpeech, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding PartOfSpeech}"
+                                                                   FontSize="9.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="#38BDF8"/>
+                                                    </Border>
+
+                                                    <!-- Register label (e.g. literary, informal, disapproving) -->
+                                                    <Border Background="#312E81"
+                                                            CornerRadius="3"
+                                                            Padding="4,1"
+                                                            Margin="0,0,4,0"
+                                                            Visibility="{Binding HasRegister, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding RegisterLabel}"
+                                                                   FontSize="9.5"
+                                                                   Foreground="#C7D2FE"/>
+                                                    </Border>
+
+                                                    <!-- Grammar tag -->
+                                                    <Border Background="#0F172A"
+                                                            CornerRadius="3"
+                                                            Padding="4,1"
+                                                            Margin="0,0,4,0"
+                                                            Visibility="{Binding HasGrammar, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding Grammar}"
+                                                                   FontSize="9.5"
+                                                                   Foreground="#A78BFA"/>
+                                                    </Border>
+
+                                                    <!-- CEFR badge -->
+                                                    <Border Background="#064E3B"
+                                                            CornerRadius="3"
+                                                            Padding="4,1"
+                                                            Visibility="{Binding HasCefr, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="{Binding CefrLevel}"
+                                                                   FontSize="9.5"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="#34D399"/>
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <!-- Definition text -->
+                                                <TextBlock Text="{Binding Definition}"
+                                                           FontSize="12.5"
+                                                           Foreground="#E2E8F0"
+                                                           LineHeight="17"
+                                                           TextWrapping="Wrap"/>
+
+                                                <!-- Synonyms -->
+                                                <TextBlock Margin="0,3,0,0"
+                                                           FontSize="11"
+                                                           Foreground="#7DD3FC"
+                                                           TextWrapping="Wrap"
+                                                           Visibility="{Binding HasSynonyms, Converter={StaticResource BoolToVis}}">
+                                                    <Run Text="≈ " Foreground="#64748B"/>
+                                                    <Run Text="{Binding SynonymsDisplay, Mode=OneWay}"/>
+                                                </TextBlock>
+
+                                                <!-- Examples for this sense -->
+                                                <ItemsControl ItemsSource="{Binding Examples}" Margin="0,4,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Margin="0,2,0,2"
+                                                                    Padding="6,3"
+                                                                    BorderBrush="#38BDF8"
+                                                                    BorderThickness="2,0,0,0"
+                                                                    Background="#0F1E36">
+                                                                <TextBlock Text="{Binding StringFormat='&quot;{0}&quot;'}"
+                                                                           FontSize="11.5"
+                                                                           FontStyle="Italic"
+                                                                           Foreground="#94A3B8"
+                                                                           TextWrapping="Wrap"/>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Flat Definitions Fallback (if Senses is empty) -->
+                            <ItemsControl ItemsSource="{Binding Definitions}">
+                                <ItemsControl.Style>
+                                    <Style TargetType="ItemsControl">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasSenses}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ItemsControl.Style>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,6"
+                                                Background="#141E33"
+                                                BorderBrush="#1E293B"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="9,7">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock Text="•" FontSize="13" Foreground="#38BDF8" Margin="0,0,6,0"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding}" FontSize="12.5" Foreground="#E2E8F0" LineHeight="17" TextWrapping="Wrap"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
 
             <!-- 5. Bottom-Right Corner Resize Grip Handle -->

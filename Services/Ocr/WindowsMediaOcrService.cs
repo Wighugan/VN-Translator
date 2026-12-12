@@ -92,12 +92,12 @@ public class WindowsMediaOcrService : IOcrService
 
         double dpiScale = DpiHelper.GetDpiScaleForPoint((int)capturePhysicalRect.X, (int)capturePhysicalRect.Y);
 
-        // Reconstruct full dialogue utterance across lines so idioms and sentences that wrap are intact
+        // Reconstruct full dialogue utterance across lines (preserving newlines so speaker header can be separated cleanly)
         var allLineTexts = ocrResult.Lines
             .Select(l => l.Text?.Trim())
             .Where(t => !string.IsNullOrEmpty(t))
             .ToList();
-        string fullDialogueText = string.Join(" ", allLineTexts);
+        string fullDialogueRaw = string.Join("\n", allLineTexts);
 
         foreach (var line in ocrResult.Lines)
         {
@@ -118,13 +118,17 @@ public class WindowsMediaOcrService : IOcrService
                 var physRect = new Rect(physX, physY, physW, physH);
                 var dipRect = DpiHelper.PhysicalToDipRect(physRect, dpiScale);
 
+                string extractedSentence = Services.Dictionary.ContextualMeaningAnalyzer.ExtractContainingSentence(
+                    fullDialogueRaw, cleanText, lineText);
+
                 resultList.Add(new DetectedWordInfo
                 {
                     RawWord = rawText,
                     CleanWord = cleanText,
                     PhysicalBoundingBox = physRect,
                     DipBoundingBox = dipRect,
-                    SurroundingSentence = !string.IsNullOrWhiteSpace(fullDialogueText) ? fullDialogueText : lineText
+                    SurroundingSentence = !string.IsNullOrWhiteSpace(extractedSentence) ? extractedSentence : lineText,
+                    FullDialogueBoxText = fullDialogueRaw
                 });
             }
         }

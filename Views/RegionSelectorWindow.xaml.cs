@@ -20,14 +20,14 @@ public partial class RegionSelectorWindow : Window
         _viewModel = viewModel;
         _viewModel.SelectionFinished += () => Dispatcher.Invoke(Close);
 
-        // Position across virtual screen or current monitor
+        // Cover full monitor bounds (including taskbar area for borderless fullscreen VNs)
         var cursor = DpiHelper.GetCursorPhysicalPosition();
-        var workArea = DpiHelper.GetMonitorWorkAreaDip((int)cursor.X, (int)cursor.Y, out _dpiScale);
+        var fullBounds = DpiHelper.GetMonitorFullBoundsDip((int)cursor.X, (int)cursor.Y, out _dpiScale);
 
-        Left = workArea.Left;
-        Top = workArea.Top;
-        Width = workArea.Width;
-        Height = workArea.Height;
+        Left = fullBounds.Left;
+        Top = fullBounds.Top;
+        Width = fullBounds.Width;
+        Height = fullBounds.Height;
     }
 
     private void Window_MouseDown(object sender, MouseButtonEventArgs e)
@@ -42,6 +42,7 @@ public partial class RegionSelectorWindow : Window
             RubberBand.Width = 0;
             RubberBand.Height = 0;
             RubberBand.Visibility = Visibility.Visible;
+            SizeBadge.Visibility = Visibility.Visible;
             CaptureMouse();
         }
     }
@@ -60,6 +61,13 @@ public partial class RegionSelectorWindow : Window
             Canvas.SetTop(RubberBand, y);
             RubberBand.Width = width;
             RubberBand.Height = height;
+
+            int physW = (int)Math.Round(width * _dpiScale);
+            int physH = (int)Math.Round(height * _dpiScale);
+            SizeBadgeText.Text = $"{physW} × {physH} px";
+
+            Canvas.SetLeft(SizeBadge, x);
+            Canvas.SetTop(SizeBadge, Math.Max(8, y - 28));
         }
     }
 

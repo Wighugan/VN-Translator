@@ -55,6 +55,19 @@ public partial class App : Application
         var popupVm = _serviceProvider.GetRequiredService<PopupViewModel>();
         _popupWindow = new PopupWindow(popupVm);
 
+        popupVm.RequestSelectRegion += () =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (_serviceProvider != null)
+                {
+                    var regionVm = _serviceProvider.GetRequiredService<RegionSelectorViewModel>();
+                    var regionWin = new RegionSelectorWindow(regionVm);
+                    regionWin.ShowDialog();
+                }
+            });
+        };
+
         // Force HWND creation for hotkey hook registration
         var helper = new WindowInteropHelper(_popupWindow);
         helper.EnsureHandle();

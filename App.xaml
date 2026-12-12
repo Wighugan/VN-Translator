@@ -9,12 +9,17 @@
         <ContextMenu x:Key="TrayContextMenu">
             <MenuItem Header="Enable Word Lookup"
                       IsCheckable="True"
-                      IsChecked="{Binding IsLookupEnabled}"
+                      IsChecked="{Binding IsLookupEnabled, Mode=OneWay}"
                       Command="{Binding ToggleLookupEnabledCommand}"/>
+            <MenuItem Header="VN Text Box Mode (Read Full Box)"
+                      IsCheckable="True"
+                      IsChecked="{Binding UseDialogueBoxMode, Mode=OneWay}"
+                      Command="{Binding ToggleDialogueBoxModeCommand}"/>
+            <Separator/>
             <MenuItem Header="Lookup Word at Cursor"
                       Command="{Binding LookupNowCommand}"
                       FontWeight="Bold"/>
-            <MenuItem Header="Select Dialogue Region..."
+            <MenuItem Header="Select VN Text Box Region..."
                       Command="{Binding SelectDialogueRegionCommand}"/>
             <Separator/>
             <MenuItem Header="Settings..."

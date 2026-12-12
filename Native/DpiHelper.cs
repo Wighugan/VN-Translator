@@ -69,6 +69,32 @@ public static class DpiHelper
     }
 
     /// <summary>
+    /// Gets the full monitor bounds (including taskbar area, ideal for borderless fullscreen Visual Novels) in WPF DIPs.
+    /// </summary>
+    public static Rect GetMonitorFullBoundsDip(int physicalX, int physicalY, out double dpiScale)
+    {
+        dpiScale = GetDpiScaleForPoint(physicalX, physicalY);
+        var pt = new Win32.POINT(physicalX, physicalY);
+        IntPtr hMonitor = Win32.MonitorFromPoint(pt, Win32.MONITOR_DEFAULTTONEAREST);
+
+        if (hMonitor != IntPtr.Zero)
+        {
+            var mi = new Win32.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Win32.MONITORINFO>() };
+            if (Win32.GetMonitorInfo(hMonitor, ref mi))
+            {
+                double leftDip = mi.rcMonitor.Left / dpiScale;
+                double topDip = mi.rcMonitor.Top / dpiScale;
+                double widthDip = mi.rcMonitor.Width / dpiScale;
+                double heightDip = mi.rcMonitor.Height / dpiScale;
+
+                return new Rect(leftDip, topDip, widthDip, heightDip);
+            }
+        }
+
+        return new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+    }
+
+    /// <summary>
     /// Converts a physical pixel rectangle to WPF DIPs.
     /// </summary>
     public static Rect PhysicalToDipRect(Rect physicalRect, double dpiScale)

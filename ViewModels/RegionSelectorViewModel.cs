@@ -21,6 +21,7 @@ public partial class RegionSelectorViewModel : ObservableObject
         {
             var s = _settingsService.CurrentSettings;
             s.DialogueRegion = new ScreenRegion(x, y, width, height);
+            s.UseDialogueBoxMode = true; // Automatically activate VN Text Box mode when user draws a box
             await _settingsService.SaveSettingsAsync(s);
         }
 

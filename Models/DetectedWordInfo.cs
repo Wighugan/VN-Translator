@@ -14,6 +14,8 @@ public class DetectedWordInfo
     public Point PhysicalCursorPosition { get; set; }
     public Point DipCursorPosition { get; set; }
     public string SurroundingSentence { get; set; } = string.Empty;
+    public string FullDialogueBoxText { get; set; } = string.Empty;
+    public bool IsFromDialogueBox { get; set; }
     public double DistanceToCursor { get; set; }
     public double Confidence { get; set; } = 1.0;
 }

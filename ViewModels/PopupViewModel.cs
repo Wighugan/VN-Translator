@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -31,13 +32,44 @@ public partial class PopupViewModel : ObservableObject
     private string? _audioUrl;
 
     [ObservableProperty]
+    private string _dictionarySourceDisplay = "OXFORD LANGUAGES";
+
+    [ObservableProperty]
     private string _translatedWord = string.Empty;
+
+    [ObservableProperty]
+    private string _alternativeTranslationsDisplay = string.Empty;
 
     [ObservableProperty]
     private string? _sentenceContextOriginal;
 
     [ObservableProperty]
     private string? _sentenceContextTranslated;
+
+    [ObservableProperty]
+    private bool _isFromDialogueBox;
+
+    [ObservableProperty]
+    private bool _useDialogueBoxMode;
+
+    // In-Context Word Meaning Analysis
+    [ObservableProperty]
+    private bool _hasContextualAnalysis;
+
+    [ObservableProperty]
+    private string _contextualWordMeaning = string.Empty;
+
+    [ObservableProperty]
+    private string _contextualPartOfSpeech = string.Empty;
+
+    [ObservableProperty]
+    private string _contextualDefinitionTranslated = string.Empty;
+
+    [ObservableProperty]
+    private string _contextualDefinitionEn = string.Empty;
+
+    [ObservableProperty]
+    private string _contextualSynonymsDisplay = string.Empty;
 
     [ObservableProperty]
     private bool _isLoading;
@@ -77,7 +109,7 @@ public partial class PopupViewModel : ObservableObject
     private double _popupWidth = 420;
 
     [ObservableProperty]
-    private double _popupHeight = 420;
+    private double _popupHeight = 460;
 
     [ObservableProperty]
     private double _popupOpacity = 0.96;
@@ -96,9 +128,16 @@ public partial class PopupViewModel : ObservableObject
     public bool HasSenses => Senses.Count > 0;
     public bool HasAudio => !string.IsNullOrWhiteSpace(AudioUrl);
     public bool HasTranslation => !string.IsNullOrWhiteSpace(TranslatedWord);
+    public bool HasAlternatives => !string.IsNullOrWhiteSpace(AlternativeTranslationsDisplay);
+    public bool HasSentenceOriginal => !string.IsNullOrWhiteSpace(SentenceContextOriginal);
     public bool HasSentenceTranslation => !string.IsNullOrWhiteSpace(SentenceContextTranslated);
     public bool HasPartOfSpeech => !string.IsNullOrWhiteSpace(PartOfSpeech);
     public bool HasPhoneticIpa => !string.IsNullOrWhiteSpace(PhoneticIpa);
+    public bool HasContextualWordMeaning => !string.IsNullOrWhiteSpace(ContextualWordMeaning);
+    public bool HasContextualPos => !string.IsNullOrWhiteSpace(ContextualPartOfSpeech);
+    public bool HasContextualDefinitionTranslated => !string.IsNullOrWhiteSpace(ContextualDefinitionTranslated);
+    public bool HasContextualDefinitionEn => !string.IsNullOrWhiteSpace(ContextualDefinitionEn);
+    public bool HasContextualSynonyms => !string.IsNullOrWhiteSpace(ContextualSynonymsDisplay);
 
     // Visual helper properties for Pin button
     public string PinButtonText => IsPinned ? "📌 Pinned" : "📌 Pin";
@@ -106,7 +145,14 @@ public partial class PopupViewModel : ObservableObject
     public string PinButtonBorder => IsPinned ? "#38BDF8" : "#334155";
     public string PinButtonForeground => IsPinned ? "#FFFFFF" : "#94A3B8";
 
+    // Visual helper properties for optional VN Text Box button
+    public string BoxButtonText => UseDialogueBoxMode ? "📐 Box: ON" : "📐 Box";
+    public string BoxButtonBackground => UseDialogueBoxMode ? "#065F46" : "#1E293B";
+    public string BoxButtonBorder => UseDialogueBoxMode ? "#10B981" : "#334155";
+    public string BoxButtonForeground => UseDialogueBoxMode ? "#D1FAE5" : "#94A3B8";
+
     public event Action? RequestPositionUpdate;
+    public event Action? RequestSelectRegion;
 
     public PopupViewModel(IAudioPlayerService audioPlayer, ISettingsService settingsService)
     {
@@ -115,8 +161,9 @@ public partial class PopupViewModel : ObservableObject
         var s = _settingsService.CurrentSettings;
         _popupOpacity = s.PopupOpacity;
         _isPinned = s.IsDefaultPinned;
+        _useDialogueBoxMode = s.UseDialogueBoxMode;
         _popupWidth = s.PopupWidth > 0 ? s.PopupWidth : 420;
-        _popupHeight = s.PopupHeight > 0 ? s.PopupHeight : 420;
+        _popupHeight = s.PopupHeight > 0 ? s.PopupHeight : 460;
 
         _settingsService.SettingsChanged += OnSettingsChanged;
 
@@ -128,6 +175,7 @@ public partial class PopupViewModel : ObservableObject
         System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
         {
             IsPinned = s.IsDefaultPinned;
+            UseDialogueBoxMode = s.UseDialogueBoxMode;
             PopupOpacity = s.PopupOpacity;
             if (IsPinned)
             {
@@ -142,6 +190,14 @@ public partial class PopupViewModel : ObservableObject
         OnPropertyChanged(nameof(PinButtonBackground));
         OnPropertyChanged(nameof(PinButtonBorder));
         OnPropertyChanged(nameof(PinButtonForeground));
+    }
+
+    partial void OnUseDialogueBoxModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(BoxButtonText));
+        OnPropertyChanged(nameof(BoxButtonBackground));
+        OnPropertyChanged(nameof(BoxButtonBorder));
+        OnPropertyChanged(nameof(BoxButtonForeground));
     }
 
     private void InitAutoCloseTimer()
@@ -160,11 +216,12 @@ public partial class PopupViewModel : ObservableObject
     {
         var s = _settingsService.CurrentSettings;
 
-        // If user configured default pin, enforce pinned state
         if (s.IsDefaultPinned)
         {
             IsPinned = true;
         }
+
+        UseDialogueBoxMode = s.UseDialogueBoxMode;
 
         ResetAutoCloseTimer();
 
@@ -173,12 +230,22 @@ public partial class PopupViewModel : ObservableObject
         PartOfSpeech = string.Empty;
         PhoneticIpa = string.Empty;
         AudioUrl = null;
+        DictionarySourceDisplay = "DICTIONARY EXPLANATIONS";
         TranslatedWord = string.Empty;
+        AlternativeTranslationsDisplay = string.Empty;
         SentenceContextOriginal = wordInfo.SurroundingSentence;
         SentenceContextTranslated = null;
+        IsFromDialogueBox = wordInfo.IsFromDialogueBox;
         ErrorMessage = string.Empty;
         HasError = false;
         IsLoading = true;
+
+        HasContextualAnalysis = false;
+        ContextualWordMeaning = string.Empty;
+        ContextualPartOfSpeech = string.Empty;
+        ContextualDefinitionTranslated = string.Empty;
+        ContextualDefinitionEn = string.Empty;
+        ContextualSynonymsDisplay = string.Empty;
 
         HasDetectedIdiom = false;
         DetectedIdiomPhrase = string.Empty;
@@ -194,22 +261,16 @@ public partial class PopupViewModel : ObservableObject
         if (s.PopupWidth > 0) PopupWidth = s.PopupWidth;
         if (s.PopupHeight > 0) PopupHeight = s.PopupHeight;
 
-        // Position window: either saved fixed position (comfortable, never covers dialogue) or near word
         CalculateAndSetPosition(wordInfo);
 
         IsVisible = true;
-        OnPropertyChanged(nameof(HasDefinitions));
-        OnPropertyChanged(nameof(HasSenses));
-        OnPropertyChanged(nameof(HasAudio));
-        OnPropertyChanged(nameof(HasTranslation));
-        OnPropertyChanged(nameof(HasSentenceTranslation));
-        OnPropertyChanged(nameof(HasPartOfSpeech));
-        OnPropertyChanged(nameof(HasPhoneticIpa));
+        RaiseComputedProperties();
     }
 
     public void PopulateResults(DetectedWordInfo wordInfo, DictionaryResult? dict, TranslationResult? trans)
     {
         IsLoading = false;
+        IsFromDialogueBox = wordInfo.IsFromDialogueBox;
 
         if (dict != null)
         {
@@ -218,6 +279,9 @@ public partial class PopupViewModel : ObservableObject
             PartOfSpeech = dict.PartOfSpeech;
             PhoneticIpa = dict.PhoneticIpa;
             AudioUrl = dict.AudioUrl;
+            DictionarySourceDisplay = !string.IsNullOrWhiteSpace(dict.Source)
+                ? dict.Source.ToUpperInvariant()
+                : "DICTIONARY EXPLANATIONS";
 
             Definitions.Clear();
             foreach (var d in dict.Definitions)
@@ -238,11 +302,25 @@ public partial class PopupViewModel : ObservableObject
                 DetectedIdiomMeaning = dict.DetectedIdiom.Meaning;
                 DetectedIdiomTranslation = dict.DetectedIdiom.Translation;
             }
+
+            if (dict.ContextualAnalysis != null && dict.ContextualAnalysis.HasAnyContent)
+            {
+                var ctx = dict.ContextualAnalysis;
+                HasContextualAnalysis = true;
+                ContextualWordMeaning = ctx.ContextualWordTranslation;
+                ContextualPartOfSpeech = ctx.ContextualPartOfSpeech;
+                ContextualDefinitionTranslated = ctx.MatchedDefinitionTranslated;
+                ContextualDefinitionEn = ctx.MatchedDefinitionEn;
+                ContextualSynonymsDisplay = ctx.SynonymsDisplay;
+                if (!string.IsNullOrWhiteSpace(ctx.FullSentenceOriginal))
+                    SentenceContextOriginal = ctx.FullSentenceOriginal;
+            }
         }
 
         if (trans != null)
         {
             TranslatedWord = trans.TranslatedWord;
+            AlternativeTranslationsDisplay = trans.AlternativesDisplay;
             SentenceContextTranslated = trans.SentenceContextTranslated;
         }
 
@@ -252,15 +330,26 @@ public partial class PopupViewModel : ObservableObject
             ErrorMessage = $"No dictionary entry or translation found for \"{Word}\".";
         }
 
+        RaiseComputedProperties();
+        ResetAutoCloseTimer();
+    }
+
+    private void RaiseComputedProperties()
+    {
         OnPropertyChanged(nameof(HasDefinitions));
         OnPropertyChanged(nameof(HasSenses));
         OnPropertyChanged(nameof(HasAudio));
         OnPropertyChanged(nameof(HasTranslation));
+        OnPropertyChanged(nameof(HasAlternatives));
+        OnPropertyChanged(nameof(HasSentenceOriginal));
         OnPropertyChanged(nameof(HasSentenceTranslation));
         OnPropertyChanged(nameof(HasPartOfSpeech));
         OnPropertyChanged(nameof(HasPhoneticIpa));
-
-        ResetAutoCloseTimer();
+        OnPropertyChanged(nameof(HasContextualWordMeaning));
+        OnPropertyChanged(nameof(HasContextualPos));
+        OnPropertyChanged(nameof(HasContextualDefinitionTranslated));
+        OnPropertyChanged(nameof(HasContextualDefinitionEn));
+        OnPropertyChanged(nameof(HasContextualSynonyms));
     }
 
     public void ShowError(string message)
@@ -282,7 +371,6 @@ public partial class PopupViewModel : ObservableObject
         Point pos;
         if (settings.UseFixedPosition)
         {
-            // Fixed position mode: spawn at user's saved/preferred comfortable spot so it never blocks the word!
             pos = DpiHelper.CalculateFixedPopupDipPosition(
                 settings.FixedPositionLeft,
                 settings.FixedPositionTop,
@@ -292,7 +380,6 @@ public partial class PopupViewModel : ObservableObject
         }
         else
         {
-            // Dynamic mode: place near target word/cursor
             pos = DpiHelper.CalculatePopupDipPosition(
                 wordInfo.DipBoundingBox,
                 wordInfo.DipCursorPosition,
@@ -312,11 +399,10 @@ public partial class PopupViewModel : ObservableObject
         WindowLeft = newLeft;
         WindowTop = newTop;
 
-        // Persist to settings
         var s = _settingsService.CurrentSettings;
         s.FixedPositionLeft = newLeft;
         s.FixedPositionTop = newTop;
-        s.UseFixedPosition = true; // Automatically lock to moved position
+        s.UseFixedPosition = true;
         _ = _settingsService.SaveSettingsAsync(s);
     }
 
@@ -336,7 +422,6 @@ public partial class PopupViewModel : ObservableObject
         if (_autoCloseTimer == null) return;
         _autoCloseTimer.Stop();
 
-        // If pinned or delay is 0, do not start timer!
         if (IsPinned || _settingsService.CurrentSettings.AutoCloseDelaySeconds <= 0)
         {
             return;
@@ -361,6 +446,42 @@ public partial class PopupViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void OpenCambridgeWeb()
+    {
+        if (string.IsNullOrWhiteSpace(Word)) return;
+        try
+        {
+            string slug = Uri.EscapeDataString((!string.IsNullOrWhiteSpace(Headword) ? Headword : Word).Trim().ToLowerInvariant().Replace(' ', '-'));
+            string url = $"https://dictionary.cambridge.org/dictionary/english/{slug}";
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    private async Task ToggleDialogueBoxModeAsync()
+    {
+        var s = _settingsService.CurrentSettings;
+        bool nextState = !s.UseDialogueBoxMode;
+
+        if (nextState && (s.DialogueRegion == null || s.DialogueRegion.IsEmpty))
+        {
+            RequestSelectRegion?.Invoke();
+            return;
+        }
+
+        s.UseDialogueBoxMode = nextState;
+        UseDialogueBoxMode = nextState;
+        await _settingsService.SaveSettingsAsync(s);
+    }
+
+    [RelayCommand]
+    private void SelectDialogueBoxRegion()
+    {
+        RequestSelectRegion?.Invoke();
+    }
+
+    [RelayCommand]
     private void CopyWord()
     {
         try
@@ -378,12 +499,19 @@ public partial class PopupViewModel : ObservableObject
             var text = $"{Word} [{PartOfSpeech}] {PhoneticIpa}\n" +
                        $"Translation: {TranslatedWord}\n";
 
+            if (HasContextualAnalysis)
+            {
+                text += $"\nIn-Context ({SentenceContextOriginal}):\n";
+                if (HasContextualWordMeaning) text += $"Meaning: {ContextualWordMeaning}\n";
+                if (HasContextualDefinitionTranslated) text += $"Explanation: {ContextualDefinitionTranslated}\n";
+            }
+
             if (HasDetectedIdiom)
             {
                 text += $"\nIdiom: {DetectedIdiomPhrase}\nMeaning: {DetectedIdiomMeaning}\nTranslation: {DetectedIdiomTranslation}\n";
             }
 
-            text += string.Join("\n• ", Definitions);
+            text += "\n" + string.Join("\n• ", Definitions);
             Clipboard.SetText(text);
         }
         catch { }
@@ -402,7 +530,6 @@ public partial class PopupViewModel : ObservableObject
             ResetAutoCloseTimer();
         }
 
-        // Persist pin state to user settings
         var s = _settingsService.CurrentSettings;
         s.IsDefaultPinned = IsPinned;
         _ = _settingsService.SaveSettingsAsync(s);
