@@ -12,7 +12,7 @@ public class ImagePreprocessor : IImagePreprocessor
         Bitmap source = original;
         scaleFactor = 1.0;
 
-        // 1. Optional 2x Bicubic Upscale for crisp glyphs
+        // 1. Optional 2x Bicubic Upscale for crisp glyphs (preserves anti-aliasing for Windows ML OCR)
         if (upscale2x)
         {
             scaleFactor = 2.0;
@@ -31,14 +31,15 @@ public class ImagePreprocessor : IImagePreprocessor
             source = upscaled;
         }
 
-        // If no binarization needed, return copy or upscaled
+        // If no contrast enhancement requested, return clean upscaled color bitmap (best primary pass for Windows.Media.Ocr)
         if (!adaptiveBinarize)
         {
             return source == original ? (Bitmap)original.Clone() : source;
         }
 
-        // 2. Grayscale & Contrast Processing / Otsu Binarization
-        Bitmap processed = ApplyGrayscaleAndBinarization(source);
+        // 2. Smooth Anti-Aliased Contrast-Stretched Grayscale with automatic dark-box polarity inversion
+        //    (Preserves soft glyph edges instead of harsh 1-bit global Otsu thresholding which breaks thin strokes on VN backgrounds)
+        Bitmap processed = ApplySmoothContrastEnhancement(source);
 
         if (source != original)
         {
@@ -48,7 +49,7 @@ public class ImagePreprocessor : IImagePreprocessor
         return processed;
     }
 
-    private static Bitmap ApplyGrayscaleAndBinarization(Bitmap input)
+    private static Bitmap ApplySmoothContrastEnhancement(Bitmap input)
     {
         int width = input.Width;
         int height = input.Height;
@@ -61,12 +62,9 @@ public class ImagePreprocessor : IImagePreprocessor
         Marshal.Copy(srcData.Scan0, pixelBuffer, 0, totalBytes);
         input.UnlockBits(srcData);
 
-        // Convert to grayscale and build luminance histogram
         byte[] gray = new byte[width * height];
         int[] histogram = new int[256];
         long totalLuminance = 0;
-        int minLum = 255;
-        int maxLum = 0;
 
         for (int y = 0; y < height; y++)
         {
@@ -79,7 +77,6 @@ public class ImagePreprocessor : IImagePreprocessor
                 byte g = pixelBuffer[pixelOffset + 1];
                 byte r = pixelBuffer[pixelOffset + 2];
 
-                // Luminance: 0.299 R + 0.587 G + 0.114 B
                 int lum = (int)(0.299 * r + 0.587 * g + 0.114 * b);
                 if (lum < 0) lum = 0;
                 if (lum > 255) lum = 255;
@@ -87,42 +84,35 @@ public class ImagePreprocessor : IImagePreprocessor
                 gray[grayRow + x] = (byte)lum;
                 histogram[lum]++;
                 totalLuminance += lum;
-
-                if (lum < minLum) minLum = lum;
-                if (lum > maxLum) maxLum = lum;
             }
         }
 
         int totalPixels = width * height;
-        double meanLuminance = totalLuminance / (double)totalPixels;
+        double meanLuminance = totalLuminance / (double)Math.Max(1, totalPixels);
 
-        // Contrast stretching if range is compressed
-        if (maxLum > minLum && (maxLum - minLum) < 180)
+        // Compute 2nd and 98th percentile luminance for robust contrast stretching (immune to stray hot/dark pixels)
+        int lowCut = Math.Max(1, (int)(totalPixels * 0.02));
+        int highCut = Math.Max(1, (int)(totalPixels * 0.98));
+
+        int pLow = 0, pHigh = 255;
+        int acc = 0;
+        for (int i = 0; i < 256; i++)
         {
-            double scale = 255.0 / (maxLum - minLum);
-            for (int i = 0; i < gray.Length; i++)
-            {
-                int stretched = (int)((gray[i] - minLum) * scale);
-                gray[i] = (byte)Math.Clamp(stretched, 0, 255);
-            }
-
-            // Rebuild histogram for Otsu
-            Array.Clear(histogram, 0, histogram.Length);
-            for (int i = 0; i < gray.Length; i++)
-            {
-                histogram[gray[i]]++;
-            }
+            acc += histogram[i];
+            if (acc >= lowCut) { pLow = i; break; }
         }
+        acc = 0;
+        for (int i = 0; i < 256; i++)
+        {
+            acc += histogram[i];
+            if (acc >= highCut) { pHigh = i; break; }
+        }
+        if (pHigh <= pLow) { pLow = 0; pHigh = 255; }
 
-        // Otsu's optimal threshold calculation
-        int threshold = CalculateOtsuThreshold(histogram, totalPixels);
+        // If background is dark (typical semi-transparent VN text box), invert so bright text becomes dark text on light background
+        bool invertForDarkBackground = meanLuminance < 120;
+        double range = pHigh - pLow;
 
-        // Determine if text is likely bright on dark or dark on bright
-        // Standard VN text boxes are semi-transparent dark with white/bright text (mean < 130).
-        // Standard OCR prefers black text on white background.
-        bool isBrightTextOnDark = meanLuminance < 135;
-
-        // Build output 32bpp ARGB bitmap
         var output = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         var dstData = output.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         byte[] outBuffer = new byte[totalBytes];
@@ -134,18 +124,14 @@ public class ImagePreprocessor : IImagePreprocessor
             for (int x = 0; x < width; x++)
             {
                 int lum = gray[grayRow + x];
-                byte val;
+                double norm = Math.Clamp((lum - pLow) / range, 0.0, 1.0);
 
-                if (isBrightTextOnDark)
-                {
-                    // Foreground (bright text) becomes black (0), background becomes white (255) for optimal OCR
-                    val = (lum >= threshold) ? (byte)0 : (byte)255;
-                }
-                else
-                {
-                    // Dark text on bright background -> dark stays black (0), bright becomes white (255)
-                    val = (lum <= threshold) ? (byte)0 : (byte)255;
-                }
+                // Gentle S-curve contrast boost while preserving smooth anti-aliasing around letter strokes
+                double boosted = norm < 0.5
+                    ? 2.0 * norm * norm
+                    : 1.0 - 2.0 * (1.0 - norm) * (1.0 - norm);
+
+                byte val = (byte)Math.Clamp((int)Math.Round((invertForDarkBackground ? (1.0 - boosted) : boosted) * 255.0), 0, 255);
 
                 int outOffset = rowOffset + (x * 4);
                 outBuffer[outOffset] = val;     // Blue
@@ -159,40 +145,5 @@ public class ImagePreprocessor : IImagePreprocessor
         output.UnlockBits(dstData);
 
         return output;
-    }
-
-    private static int CalculateOtsuThreshold(int[] histogram, int total)
-    {
-        float sum = 0;
-        for (int i = 0; i < 256; i++) sum += i * histogram[i];
-
-        float sumB = 0;
-        int wB = 0;
-        float varMax = 0;
-        int threshold = 128;
-
-        for (int t = 0; t < 256; t++)
-        {
-            wB += histogram[t];
-            if (wB == 0) continue;
-
-            int wF = total - wB;
-            if (wF == 0) break;
-
-            sumB += (float)(t * histogram[t]);
-
-            float mB = sumB / wB;
-            float mF = (sum - sumB) / wF;
-
-            float varBetween = (float)wB * (float)wF * (mB - mF) * (mB - mF);
-
-            if (varBetween > varMax)
-            {
-                varMax = varBetween;
-                threshold = t;
-            }
-        }
-
-        return threshold;
     }
 }

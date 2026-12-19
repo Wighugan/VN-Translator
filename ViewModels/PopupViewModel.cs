@@ -20,6 +20,12 @@ public partial class PopupViewModel : ObservableObject
     private string _word = string.Empty;
 
     [ObservableProperty]
+    private bool _isEditingWord;
+
+    [ObservableProperty]
+    private string _editableWord = string.Empty;
+
+    [ObservableProperty]
     private string _headword = string.Empty;
 
     [ObservableProperty]
@@ -151,8 +157,13 @@ public partial class PopupViewModel : ObservableObject
     public string BoxButtonBorder => UseDialogueBoxMode ? "#10B981" : "#334155";
     public string BoxButtonForeground => UseDialogueBoxMode ? "#D1FAE5" : "#94A3B8";
 
+    public bool IsNotEditingWord => !IsEditingWord;
+
     public event Action? RequestPositionUpdate;
     public event Action? RequestSelectRegion;
+    public event Action<string, string?, bool>? RequestManualLookup;
+    public event Action? RequestFocusEditBox;
+    public event Action? RequestRestoreNoActivate;
 
     public PopupViewModel(IAudioPlayerService audioPlayer, ISettingsService settingsService)
     {
@@ -200,12 +211,17 @@ public partial class PopupViewModel : ObservableObject
         OnPropertyChanged(nameof(BoxButtonForeground));
     }
 
+    partial void OnIsEditingWordChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsNotEditingWord));
+    }
+
     private void InitAutoCloseTimer()
     {
         _autoCloseTimer = new System.Windows.Threading.DispatcherTimer();
         _autoCloseTimer.Tick += (s, e) =>
         {
-            if (!IsPinned && IsVisible && !IsMoving)
+            if (!IsPinned && IsVisible && !IsMoving && !IsEditingWord)
             {
                 Hide();
             }
@@ -226,6 +242,8 @@ public partial class PopupViewModel : ObservableObject
         ResetAutoCloseTimer();
 
         Word = wordInfo.CleanWord;
+        EditableWord = wordInfo.CleanWord;
+        IsEditingWord = false;
         Headword = wordInfo.CleanWord;
         PartOfSpeech = string.Empty;
         PhoneticIpa = string.Empty;
@@ -357,6 +375,18 @@ public partial class PopupViewModel : ObservableObject
         IsLoading = false;
         HasError = true;
         ErrorMessage = message;
+        if (!IsVisible)
+        {
+            // Ensure user can see the message and click ✏️ to type a word manually
+            var cursor = DpiHelper.GetCursorPhysicalPosition();
+            var s = _settingsService.CurrentSettings;
+            var workArea = DpiHelper.GetMonitorWorkAreaDip((int)cursor.X, (int)cursor.Y, out _);
+            var pos = DpiHelper.CalculateFixedPopupDipPosition(s.FixedPositionLeft, s.FixedPositionTop, PopupWidth, PopupHeight, workArea);
+            WindowLeft = pos.X;
+            WindowTop = pos.Y;
+            RequestPositionUpdate?.Invoke();
+            IsVisible = true;
+        }
         ResetAutoCloseTimer();
     }
 
@@ -422,7 +452,7 @@ public partial class PopupViewModel : ObservableObject
         if (_autoCloseTimer == null) return;
         _autoCloseTimer.Stop();
 
-        if (IsPinned || _settingsService.CurrentSettings.AutoCloseDelaySeconds <= 0)
+        if (IsPinned || IsEditingWord || _settingsService.CurrentSettings.AutoCloseDelaySeconds <= 0)
         {
             return;
         }
@@ -536,8 +566,61 @@ public partial class PopupViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void BeginEditWord()
+    {
+        EditableWord = Word;
+        IsEditingWord = true;
+        PauseAutoCloseTimer();
+        RequestFocusEditBox?.Invoke();
+    }
+
+    [RelayCommand]
+    public void SubmitEditedWord()
+    {
+        string newWord = (EditableWord ?? string.Empty).Trim();
+        IsEditingWord = false;
+        RequestRestoreNoActivate?.Invoke();
+
+        if (string.IsNullOrWhiteSpace(newWord))
+        {
+            ResetAutoCloseTimer();
+            return;
+        }
+
+        // Preserve captured sentence context and patch the misread OCR token if it appeared inside the sentence
+        string? updatedSentence = SentenceContextOriginal;
+        if (!string.IsNullOrWhiteSpace(updatedSentence) &&
+            !string.IsNullOrWhiteSpace(Word) &&
+            !Word.Equals(newWord, StringComparison.OrdinalIgnoreCase))
+        {
+            updatedSentence = System.Text.RegularExpressions.Regex.Replace(
+                updatedSentence,
+                $@"\b{System.Text.RegularExpressions.Regex.Escape(Word)}\b",
+                newWord,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
+        RequestManualLookup?.Invoke(newWord, updatedSentence, IsFromDialogueBox);
+    }
+
+    [RelayCommand]
+    public void CancelEditWord()
+    {
+        if (!IsEditingWord) return;
+        IsEditingWord = false;
+        EditableWord = Word;
+        RequestRestoreNoActivate?.Invoke();
+        ResetAutoCloseTimer();
+    }
+
+    [RelayCommand]
     public void Hide()
     {
+        if (IsEditingWord)
+        {
+            IsEditingWord = false;
+            RequestRestoreNoActivate?.Invoke();
+        }
         _autoCloseTimer?.Stop();
         IsVisible = false;
     }

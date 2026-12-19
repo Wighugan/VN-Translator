@@ -171,17 +171,33 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left: Word & Phonetics -->
+                    <!-- Left: Word (click or ✏️ to rewrite) & Phonetics -->
                     <StackPanel Grid.Column="0" Orientation="Vertical">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Normal Word Display Mode -->
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding IsNotEditingWord, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="{Binding Word}"
                                        FontSize="20"
                                        FontWeight="Bold"
                                        Foreground="#F8FAFC"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center"
+                                       Cursor="Hand"
+                                       ToolTip="Bấm để sửa lại từ vừa detect và dịch lại (Click to rewrite word)"
+                                       MouseLeftButtonDown="WordTitle_MouseDown"/>
+
+                            <!-- Rewrite / Edit Word Pencil Button -->
+                            <Button Style="{StaticResource IconButton}"
+                                    Command="{Binding BeginEditWordCommand}"
+                                    Margin="4,0,0,0"
+                                    Padding="4,2"
+                                    VerticalAlignment="Center"
+                                    ToolTip="Sửa lại từ vừa detect để dịch lại (Rewrite word)">
+                                <TextBlock Text="✏️" FontSize="11.5"/>
+                            </Button>
 
                             <!-- Part of Speech Pill -->
-                            <Border Margin="8,0,0,0"
+                            <Border Margin="5,0,0,0"
                                     Background="#1E293B"
                                     BorderBrush="#475569"
                                     BorderThickness="1"
@@ -194,6 +210,51 @@
                                            FontWeight="SemiBold"
                                            Foreground="#38BDF8"/>
                             </Border>
+                        </StackPanel>
+
+                        <!-- Inline Rewrite / Edit Word Mode -->
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,6,0"
+                                    Visibility="{Binding IsEditingWord, Converter={StaticResource BoolToVis}}">
+                            <TextBox x:Name="WordEditBox"
+                                     Text="{Binding EditableWord, UpdateSourceTrigger=PropertyChanged}"
+                                     MinWidth="120"
+                                     MaxWidth="190"
+                                     FontSize="15"
+                                     FontWeight="SemiBold"
+                                     Background="#1E293B"
+                                     Foreground="#F8FAFC"
+                                     CaretBrush="#38BDF8"
+                                     BorderBrush="#38BDF8"
+                                     BorderThickness="1.5"
+                                     Padding="6,3"
+                                     VerticalContentAlignment="Center"
+                                     PreviewKeyDown="WordEditBox_PreviewKeyDown"/>
+
+                            <Button Command="{Binding SubmitEditedWordCommand}"
+                                    Margin="4,0,0,0"
+                                    Padding="7,4"
+                                    Cursor="Hand"
+                                    Background="#0284C7"
+                                    BorderThickness="0"
+                                    ToolTip="Dịch từ mới (Enter)">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                            <TextBlock Text="↵ Dịch" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+
+                            <Button Style="{StaticResource IconButton}"
+                                    Command="{Binding CancelEditWordCommand}"
+                                    Margin="2,0,0,0"
+                                    Padding="4,2"
+                                    ToolTip="Hủy sửa (Esc)">
+                                <TextBlock Text="✕" FontSize="11.5"/>
+                            </Button>
                         </StackPanel>
 
                         <!-- IPA Phonetic, Audio & Cambridge Web Link -->
@@ -333,13 +394,36 @@
                         CornerRadius="6"
                         Padding="10,8"
                         Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="⚠️ " FontSize="12" Foreground="#F87171"/>
-                        <TextBlock Text="{Binding ErrorMessage}"
-                                   FontSize="12"
-                                   Foreground="#FCA5A5"
-                                   TextWrapping="Wrap"/>
-                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="⚠️ " FontSize="12" Foreground="#F87171"/>
+                            <TextBlock Text="{Binding ErrorMessage}"
+                                       FontSize="12"
+                                       Foreground="#FCA5A5"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Command="{Binding BeginEditWordCommand}"
+                                Margin="8,0,0,0"
+                                Padding="7,3"
+                                Cursor="Hand"
+                                Background="#334155"
+                                BorderThickness="0"
+                                Focusable="False"
+                                ToolTip="Tự nhập từ để tra và dịch">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                        <TextBlock Text="✏️ Nhập từ" FontSize="10.5" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
                 </Border>
 
                 <!-- 3. Scrollable Main Body -->

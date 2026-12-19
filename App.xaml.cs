@@ -93,6 +93,11 @@ public partial class App : Application
             Dispatcher.Invoke(() => popupVm.ShowError(errorMsg));
         };
 
+        popupVm.RequestManualLookup += async (word, sentence, isFromBox) =>
+        {
+            await lookupCoordinator.LookupManualWordAsync(word, sentence, isFromBox);
+        };
+
         // 6. Setup Global Hotkey and Mouse Hook
         _hookService = _serviceProvider.GetRequiredService<IGlobalHookService>();
         _hookService.Start(helper.Handle);

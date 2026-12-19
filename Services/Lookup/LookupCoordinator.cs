@@ -50,16 +50,20 @@ public class LookupCoordinator : ILookupCoordinator
         _settingsService = settingsService;
     }
 
-    public async Task TriggerLookupAtCursorAsync()
+    private CancellationToken ResetCancellationToken()
     {
-        CancellationToken ct;
         lock (_lock)
         {
             _activeCts?.Cancel();
             _activeCts?.Dispose();
             _activeCts = new CancellationTokenSource();
-            ct = _activeCts.Token;
+            return _activeCts.Token;
         }
+    }
+
+    public async Task TriggerLookupAtCursorAsync()
+    {
+        CancellationToken ct = ResetCancellationToken();
 
         try
         {
@@ -68,9 +72,7 @@ public class LookupCoordinator : ILookupCoordinator
 
             Point cursorPhysical = DpiHelper.GetCursorPhysicalPosition();
 
-            // 1. Capture screen region:
-            //    When optional VN Text Box mode is enabled and cursor is inside the box,
-            //    capture the ENTIRE VN dialogue box so the full sentence is read without truncation.
+            // 1. Capture screen region
             Bitmap capturedBmp;
             Rect capturePhysicalRect;
             bool capturedFromDialogueBox = false;
@@ -92,252 +94,77 @@ public class LookupCoordinator : ILookupCoordinator
                     out capturePhysicalRect);
             }
 
-            // 2. Preprocess captured image
-            double scaleFactor;
-            Bitmap preprocessedBmp;
-            using (capturedBmp)
-            {
-                ct.ThrowIfCancellationRequested();
-                preprocessedBmp = _preprocessor.Preprocess(
-                    capturedBmp,
-                    settings.EnablePreprocessingUpscale,
-                    settings.EnableAdaptiveBinarization,
-                    out scaleFactor);
-            }
-
-            // 3. OCR Word Detection
+            // 2. Smart Two-Pass OCR Word Detection:
+            //    Pass 1: Clean 2x upscaled anti-aliased image (optimal for Windows ML OCR on crisp & outlined VN fonts)
+            //    Pass 2 (fallback/verification): Smooth contrast-enhanced grayscale if Pass 1 missed or returned weak/distant token
             IOcrService ocrService = settings.OcrEngineType.Equals("Tesseract", StringComparison.OrdinalIgnoreCase)
                 ? _tesseractOcrService
                 : _windowsOcrService;
 
             DetectedWordInfo? detectedWord;
-            using (preprocessedBmp)
+            using (capturedBmp)
             {
                 ct.ThrowIfCancellationRequested();
-                detectedWord = await ocrService.DetectWordAtCursorAsync(
-                    preprocessedBmp,
-                    capturePhysicalRect,
-                    cursorPhysical,
-                    settings.OcrLanguageTag,
-                    scaleFactor,
-                    ct);
+
+                // Pass 1: Clean anti-aliased upscale
+                DetectedWordInfo? pass1Word;
+                using (var cleanBmp = _preprocessor.Preprocess(
+                    capturedBmp,
+                    settings.EnablePreprocessingUpscale,
+                    adaptiveBinarize: false,
+                    out double cleanScale))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    pass1Word = await ocrService.DetectWordAtCursorAsync(
+                        cleanBmp,
+                        capturePhysicalRect,
+                        cursorPhysical,
+                        settings.OcrLanguageTag,
+                        cleanScale,
+                        ct);
+                }
+
+                bool needSecondPass = settings.EnableAdaptiveBinarization &&
+                                      (pass1Word == null ||
+                                       pass1Word.DistanceToCursor > 6.0 ||
+                                       WindowsMediaOcrService.ComputeWordQualityScore(pass1Word.CleanWord) < 4);
+
+                if (needSecondPass)
+                {
+                    DetectedWordInfo? pass2Word;
+                    using (var enhancedBmp = _preprocessor.Preprocess(
+                        capturedBmp,
+                        settings.EnablePreprocessingUpscale,
+                        adaptiveBinarize: true,
+                        out double enhancedScale))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        pass2Word = await ocrService.DetectWordAtCursorAsync(
+                            enhancedBmp,
+                            capturePhysicalRect,
+                            cursorPhysical,
+                            settings.OcrLanguageTag,
+                            enhancedScale,
+                            ct);
+                    }
+
+                    detectedWord = SelectBetterOcrCandidate(pass1Word, pass2Word);
+                }
+                else
+                {
+                    detectedWord = pass1Word;
+                }
             }
 
             if (detectedWord == null || string.IsNullOrWhiteSpace(detectedWord.CleanWord))
             {
-                LookupFailed?.Invoke("No word detected under cursor.");
+                LookupFailed?.Invoke("Không nhận diện được từ tại vị trí chuột — bấm ✏️ để gõ từ cần dịch.");
                 return;
             }
 
             detectedWord.IsFromDialogueBox = capturedFromDialogueBox;
 
-            // Notify UI that a word was detected and lookup has commenced
-            LookupStarted?.Invoke(detectedWord);
-
-            // Check for Idiom / Phrasal Verb in surrounding sentence
-            var detectedIdiom = IdiomDetector.DetectIdiom(
-                detectedWord.SurroundingSentence,
-                detectedWord.CleanWord,
-                detectedWord.CleanWord);
-
-            Task<string?>? idiomTransTask = null;
-            if (detectedIdiom != null && !string.IsNullOrWhiteSpace(detectedIdiom.Phrase))
-            {
-                idiomTransTask = _translationService.TranslateTextAsync(
-                    detectedIdiom.Phrase,
-                    settings.TargetLanguage,
-                    settings.SourceLanguage,
-                    ct);
-            }
-
-            // 4. Cache Check (static word-level dictionary & word translation)
-            var (cachedDict, cachedTrans) = await _cacheService.GetCachedAsync(detectedWord.CleanWord, settings.TargetLanguage);
-            DictionaryResult? dictResult = CloneStaticDictionaryResult(cachedDict);
-            TranslationResult? transResult = CloneStaticTranslationResult(cachedTrans);
-
-            // Invalidate empty/incomplete cached translation
-            if (transResult != null && string.IsNullOrWhiteSpace(transResult.TranslatedWord))
-            {
-                transResult = null;
-            }
-
-            // 5. Parallel Lookup: fetch missing dictionary/word-translation AND always translate the LIVE sentence!
-            var tasksToWait = new List<Task>();
-
-            Task<DictionaryResult?>? dictTask = null;
-            if (dictResult == null)
-            {
-                dictTask = _dictionaryService.GetDefinitionAsync(detectedWord.CleanWord, ct);
-                tasksToWait.Add(dictTask);
-            }
-
-            Task<TranslationResult?>? fullTransTask = null;
-            Task<string?>? liveSentenceTransTask = null;
-
-            bool hasSentence = !string.IsNullOrWhiteSpace(detectedWord.SurroundingSentence) &&
-                               !detectedWord.SurroundingSentence.Trim().Equals(detectedWord.CleanWord, StringComparison.OrdinalIgnoreCase);
-
-            if (transResult == null)
-            {
-                fullTransTask = _translationService.TranslateWordAndContextAsync(
-                    detectedWord.CleanWord,
-                    hasSentence ? detectedWord.SurroundingSentence : null,
-                    settings.TargetLanguage,
-                    settings.SourceLanguage,
-                    ct);
-                tasksToWait.Add(fullTransTask);
-            }
-            else if (hasSentence && (settings.TranslateContextSentence || settings.AnalyzeWordInContext))
-            {
-                // Word translation was cached, so translate just the live surrounding sentence in parallel!
-                liveSentenceTransTask = _translationService.TranslateTextAsync(
-                    detectedWord.SurroundingSentence,
-                    settings.TargetLanguage,
-                    settings.SourceLanguage,
-                    ct);
-                tasksToWait.Add(liveSentenceTransTask);
-            }
-
-            if (idiomTransTask != null)
-            {
-                tasksToWait.Add(idiomTransTask);
-            }
-
-            if (tasksToWait.Count > 0)
-            {
-                await Task.WhenAll(tasksToWait);
-                ct.ThrowIfCancellationRequested();
-            }
-
-            if (dictTask != null)
-                dictResult = await dictTask;
-
-            if (fullTransTask != null)
-            {
-                transResult = await fullTransTask;
-            }
-            else if (transResult != null && liveSentenceTransTask != null)
-            {
-                transResult.SentenceContextOriginal = detectedWord.SurroundingSentence;
-                transResult.SentenceContextTranslated = await liveSentenceTransTask;
-            }
-
-            // 6. Save clean static word results to cache BEFORE attaching sentence-specific analysis
-            if ((dictTask != null || fullTransTask != null) && (dictResult != null || transResult != null))
-            {
-                await _cacheService.SaveAsync(
-                    detectedWord.CleanWord,
-                    settings.TargetLanguage,
-                    CloneStaticDictionaryResult(dictResult),
-                    CloneStaticTranslationResult(transResult));
-            }
-
-            // 7. Attach detected idiom (live per-sentence)
-            if (idiomTransTask != null && detectedIdiom != null)
-            {
-                try
-                {
-                    string? liveTrans = await idiomTransTask;
-                    if (!string.IsNullOrWhiteSpace(liveTrans) &&
-                        !liveTrans.Equals(detectedIdiom.Phrase, StringComparison.OrdinalIgnoreCase))
-                    {
-                        detectedIdiom.Translation = liveTrans;
-                    }
-                }
-                catch { }
-            }
-
-            if (detectedIdiom != null)
-            {
-                dictResult ??= new DictionaryResult
-                {
-                    Word = detectedWord.CleanWord,
-                    Headword = detectedIdiom.Phrase,
-                    PartOfSpeech = "idiom",
-                    Source = "Idiom / Phrase Detection"
-                };
-
-                if (!dictResult.HasDefinitions)
-                    dictResult.Definitions.Add(detectedIdiom.Meaning);
-
-                dictResult.DetectedIdiom = detectedIdiom;
-            }
-
-            // 8. In-Context Word Meaning Analysis (analyzes what the target word means inside the full sentence!)
-            if (settings.AnalyzeWordInContext && hasSentence)
-            {
-                var contextAnalysis = ContextualMeaningAnalyzer.AnalyzeWordInSentence(
-                    detectedWord.CleanWord,
-                    detectedWord.SurroundingSentence,
-                    dictResult,
-                    transResult,
-                    capturedFromDialogueBox);
-
-                if (contextAnalysis != null)
-                {
-                    // Promote context-matched word translation if found (e.g. "cứng nhắc" instead of isolated "đi cà kheo"!)
-                    if (transResult != null && contextAnalysis.HasContextualWordTranslation)
-                    {
-                        transResult.ContextualWordTranslation = contextAnalysis.ContextualWordTranslation;
-
-                        // If isolated word translation differed from in-context translation, move isolated one to alternatives
-                        // and show the accurate in-context translation first!
-                        if (!transResult.TranslatedWord.Equals(contextAnalysis.ContextualWordTranslation, StringComparison.OrdinalIgnoreCase))
-                        {
-                            string oldPrimary = transResult.TranslatedWord;
-                            transResult.TranslatedWord = contextAnalysis.ContextualWordTranslation;
-                            transResult.AlternativeTranslations.RemoveAll(a => a.Equals(contextAnalysis.ContextualWordTranslation, StringComparison.OrdinalIgnoreCase));
-                            if (!string.IsNullOrWhiteSpace(oldPrimary) &&
-                                !transResult.AlternativeTranslations.Contains(oldPrimary, StringComparer.OrdinalIgnoreCase))
-                            {
-                                transResult.AlternativeTranslations.Insert(0, oldPrimary);
-                            }
-                        }
-                    }
-
-                    // Translate the best-matched Oxford/Cambridge sense explanation into target language (e.g. Vietnamese)
-                    if (contextAnalysis.HasMatchedDefinition &&
-                        !settings.TargetLanguage.Equals("en", StringComparison.OrdinalIgnoreCase))
-                    {
-                        try
-                        {
-                            string? defTrans = await _translationService.TranslateTextAsync(
-                                contextAnalysis.MatchedDefinitionEn,
-                                settings.TargetLanguage,
-                                "en",
-                                ct);
-                            if (!string.IsNullOrWhiteSpace(defTrans))
-                            {
-                                contextAnalysis.MatchedDefinitionTranslated = defTrans;
-                            }
-                        }
-                        catch { }
-                    }
-
-                    dictResult ??= new DictionaryResult
-                    {
-                        Word = detectedWord.CleanWord,
-                        Headword = detectedWord.CleanWord,
-                        PartOfSpeech = contextAnalysis.ContextualPartOfSpeech
-                    };
-
-                    // Reorder senses so the context-matching sense appears at the very top
-                    if (dictResult.Senses.Count > 1)
-                    {
-                        dictResult.Senses = dictResult.Senses
-                            .OrderByDescending(s => s.IsContextMatch)
-                            .ToList();
-
-                        if (!string.IsNullOrWhiteSpace(contextAnalysis.ContextualPartOfSpeech))
-                            dictResult.PartOfSpeech = contextAnalysis.ContextualPartOfSpeech;
-                    }
-
-                    dictResult.ContextualAnalysis = contextAnalysis;
-                }
-            }
-
-            ct.ThrowIfCancellationRequested();
-            LookupCompleted?.Invoke(detectedWord, dictResult, transResult);
+            await ExecuteWordLookupAsync(detectedWord, ct);
         }
         catch (OperationCanceledException)
         {
@@ -347,6 +174,285 @@ public class LookupCoordinator : ILookupCoordinator
         {
             LookupFailed?.Invoke($"Lookup failed: {ex.Message}");
         }
+    }
+
+    public async Task LookupManualWordAsync(string manualWord, string? surroundingSentence = null, bool isFromDialogueBox = false)
+    {
+        if (string.IsNullOrWhiteSpace(manualWord)) return;
+
+        CancellationToken ct = ResetCancellationToken();
+
+        try
+        {
+            string trimmed = manualWord.Trim();
+            // Allow both single words and multi-word phrases/idioms; only trim outer quotes/punctuation
+            string cleaned = trimmed.Contains(' ')
+                ? trimmed.Trim('"', '\'', '“', '”', '「', '」', '.', ',', '!', '?', ';', ':', ' ')
+                : WindowsMediaOcrService.SanitizeWord(trimmed);
+
+            if (string.IsNullOrWhiteSpace(cleaned))
+                cleaned = trimmed;
+
+            Point cursorPhysical = DpiHelper.GetCursorPhysicalPosition();
+            double dpiScale = DpiHelper.GetDpiScaleForPoint((int)cursorPhysical.X, (int)cursorPhysical.Y);
+            Point cursorDip = new Point(cursorPhysical.X / dpiScale, cursorPhysical.Y / dpiScale);
+
+            var manualWordInfo = new DetectedWordInfo
+            {
+                RawWord = trimmed,
+                CleanWord = cleaned,
+                PhysicalCursorPosition = cursorPhysical,
+                DipCursorPosition = cursorDip,
+                SurroundingSentence = surroundingSentence?.Trim() ?? string.Empty,
+                IsFromDialogueBox = isFromDialogueBox,
+                DistanceToCursor = 0
+            };
+
+            await ExecuteWordLookupAsync(manualWordInfo, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignored on new lookup debounce
+        }
+        catch (Exception ex)
+        {
+            LookupFailed?.Invoke($"Lookup failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Chooses the stronger OCR detection between clean anti-aliased Pass 1 and contrast-enhanced Pass 2.
+    /// </summary>
+    public static DetectedWordInfo? SelectBetterOcrCandidate(DetectedWordInfo? pass1, DetectedWordInfo? pass2)
+    {
+        if (pass1 == null) return pass2;
+        if (pass2 == null) return pass1;
+
+        int q1 = WindowsMediaOcrService.ComputeWordQualityScore(pass1.CleanWord);
+        int q2 = WindowsMediaOcrService.ComputeWordQualityScore(pass2.CleanWord);
+
+        // Prefer significantly higher word quality (e.g. pure alphabetic word over noisy digit-mixed token)
+        if (q1 != q2 && Math.Abs(pass1.DistanceToCursor - pass2.DistanceToCursor) <= 15.0)
+        {
+            return q1 > q2 ? pass1 : pass2;
+        }
+
+        // Prefer direct hit (0 px) over non-direct hit
+        if (pass1.DistanceToCursor <= 4.0 && pass2.DistanceToCursor > 8.0) return pass1;
+        if (pass2.DistanceToCursor <= 4.0 && pass1.DistanceToCursor > 8.0) return pass2;
+
+        // If Pass 2 is noticeably closer and equally good quality, take Pass 2
+        if (pass2.DistanceToCursor + 5.0 < pass1.DistanceToCursor && q2 >= q1)
+            return pass2;
+
+        // Default tie-breaker: clean anti-aliased Pass 1
+        return pass1;
+    }
+
+    private async Task ExecuteWordLookupAsync(DetectedWordInfo detectedWord, CancellationToken ct)
+    {
+        var settings = _settingsService.CurrentSettings;
+
+        // Notify UI that a word lookup has commenced
+        LookupStarted?.Invoke(detectedWord);
+
+        // Check for Idiom / Phrasal Verb in surrounding sentence
+        var detectedIdiom = IdiomDetector.DetectIdiom(
+            detectedWord.SurroundingSentence,
+            detectedWord.CleanWord,
+            detectedWord.CleanWord);
+
+        Task<string?>? idiomTransTask = null;
+        if (detectedIdiom != null && !string.IsNullOrWhiteSpace(detectedIdiom.Phrase))
+        {
+            idiomTransTask = _translationService.TranslateTextAsync(
+                detectedIdiom.Phrase,
+                settings.TargetLanguage,
+                settings.SourceLanguage,
+                ct);
+        }
+
+        // 4. Cache Check (static word-level dictionary & word translation)
+        var (cachedDict, cachedTrans) = await _cacheService.GetCachedAsync(detectedWord.CleanWord, settings.TargetLanguage);
+        DictionaryResult? dictResult = CloneStaticDictionaryResult(cachedDict);
+        TranslationResult? transResult = CloneStaticTranslationResult(cachedTrans);
+
+        if (transResult != null && string.IsNullOrWhiteSpace(transResult.TranslatedWord))
+        {
+            transResult = null;
+        }
+
+        // 5. Parallel Lookup: fetch missing dictionary/word-translation AND always translate the LIVE sentence!
+        var tasksToWait = new List<Task>();
+
+        Task<DictionaryResult?>? dictTask = null;
+        if (dictResult == null)
+        {
+            dictTask = _dictionaryService.GetDefinitionAsync(detectedWord.CleanWord, ct);
+            tasksToWait.Add(dictTask);
+        }
+
+        Task<TranslationResult?>? fullTransTask = null;
+        Task<string?>? liveSentenceTransTask = null;
+
+        bool hasSentence = !string.IsNullOrWhiteSpace(detectedWord.SurroundingSentence) &&
+                           !detectedWord.SurroundingSentence.Trim().Equals(detectedWord.CleanWord, StringComparison.OrdinalIgnoreCase);
+
+        if (transResult == null)
+        {
+            fullTransTask = _translationService.TranslateWordAndContextAsync(
+                detectedWord.CleanWord,
+                hasSentence ? detectedWord.SurroundingSentence : null,
+                settings.TargetLanguage,
+                settings.SourceLanguage,
+                ct);
+            tasksToWait.Add(fullTransTask);
+        }
+        else if (hasSentence && (settings.TranslateContextSentence || settings.AnalyzeWordInContext))
+        {
+            liveSentenceTransTask = _translationService.TranslateTextAsync(
+                detectedWord.SurroundingSentence,
+                settings.TargetLanguage,
+                settings.SourceLanguage,
+                ct);
+            tasksToWait.Add(liveSentenceTransTask);
+        }
+
+        if (idiomTransTask != null)
+        {
+            tasksToWait.Add(idiomTransTask);
+        }
+
+        if (tasksToWait.Count > 0)
+        {
+            await Task.WhenAll(tasksToWait);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        if (dictTask != null)
+            dictResult = await dictTask;
+
+        if (fullTransTask != null)
+        {
+            transResult = await fullTransTask;
+        }
+        else if (transResult != null && liveSentenceTransTask != null)
+        {
+            transResult.SentenceContextOriginal = detectedWord.SurroundingSentence;
+            transResult.SentenceContextTranslated = await liveSentenceTransTask;
+        }
+
+        // 6. Save clean static word results to cache BEFORE attaching sentence-specific analysis
+        if ((dictTask != null || fullTransTask != null) && (dictResult != null || transResult != null))
+        {
+            await _cacheService.SaveAsync(
+                detectedWord.CleanWord,
+                settings.TargetLanguage,
+                CloneStaticDictionaryResult(dictResult),
+                CloneStaticTranslationResult(transResult));
+        }
+
+        // 7. Attach detected idiom (live per-sentence)
+        if (idiomTransTask != null && detectedIdiom != null)
+        {
+            try
+            {
+                string? liveTrans = await idiomTransTask;
+                if (!string.IsNullOrWhiteSpace(liveTrans) &&
+                    !liveTrans.Equals(detectedIdiom.Phrase, StringComparison.OrdinalIgnoreCase))
+                {
+                    detectedIdiom.Translation = liveTrans;
+                }
+            }
+            catch { }
+        }
+
+        if (detectedIdiom != null)
+        {
+            dictResult ??= new DictionaryResult
+            {
+                Word = detectedWord.CleanWord,
+                Headword = detectedIdiom.Phrase,
+                PartOfSpeech = "idiom",
+                Source = "Idiom / Phrase Detection"
+            };
+
+            if (!dictResult.HasDefinitions)
+                dictResult.Definitions.Add(detectedIdiom.Meaning);
+
+            dictResult.DetectedIdiom = detectedIdiom;
+        }
+
+        // 8. In-Context Word Meaning Analysis
+        if (settings.AnalyzeWordInContext && hasSentence)
+        {
+            var contextAnalysis = ContextualMeaningAnalyzer.AnalyzeWordInSentence(
+                detectedWord.CleanWord,
+                detectedWord.SurroundingSentence,
+                dictResult,
+                transResult,
+                detectedWord.IsFromDialogueBox);
+
+            if (contextAnalysis != null)
+            {
+                if (transResult != null && contextAnalysis.HasContextualWordTranslation)
+                {
+                    transResult.ContextualWordTranslation = contextAnalysis.ContextualWordTranslation;
+
+                    if (!transResult.TranslatedWord.Equals(contextAnalysis.ContextualWordTranslation, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string oldPrimary = transResult.TranslatedWord;
+                        transResult.TranslatedWord = contextAnalysis.ContextualWordTranslation;
+                        transResult.AlternativeTranslations.RemoveAll(a => a.Equals(contextAnalysis.ContextualWordTranslation, StringComparison.OrdinalIgnoreCase));
+                        if (!string.IsNullOrWhiteSpace(oldPrimary) &&
+                            !transResult.AlternativeTranslations.Contains(oldPrimary, StringComparer.OrdinalIgnoreCase))
+                        {
+                            transResult.AlternativeTranslations.Insert(0, oldPrimary);
+                        }
+                    }
+                }
+
+                if (contextAnalysis.HasMatchedDefinition &&
+                    !settings.TargetLanguage.Equals("en", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string? defTrans = await _translationService.TranslateTextAsync(
+                            contextAnalysis.MatchedDefinitionEn,
+                            settings.TargetLanguage,
+                            "en",
+                            ct);
+                        if (!string.IsNullOrWhiteSpace(defTrans))
+                        {
+                            contextAnalysis.MatchedDefinitionTranslated = defTrans;
+                        }
+                    }
+                    catch { }
+                }
+
+                dictResult ??= new DictionaryResult
+                {
+                    Word = detectedWord.CleanWord,
+                    Headword = detectedWord.CleanWord,
+                    PartOfSpeech = contextAnalysis.ContextualPartOfSpeech
+                };
+
+                if (dictResult.Senses.Count > 1)
+                {
+                    dictResult.Senses = dictResult.Senses
+                        .OrderByDescending(s => s.IsContextMatch)
+                        .ToList();
+
+                    if (!string.IsNullOrWhiteSpace(contextAnalysis.ContextualPartOfSpeech))
+                        dictResult.PartOfSpeech = contextAnalysis.ContextualPartOfSpeech;
+                }
+
+                dictResult.ContextualAnalysis = contextAnalysis;
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        LookupCompleted?.Invoke(detectedWord, dictResult, transResult);
     }
 
     private static DictionaryResult? CloneStaticDictionaryResult(DictionaryResult? src)

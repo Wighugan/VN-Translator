@@ -18,6 +18,10 @@ public class WindowsMediaOcrService : IOcrService
 {
     public string EngineName => "Windows OCR (Native)";
 
+    // Maximum physical pixel distance from cursor to consider a word valid (prevents capturing unrelated words across the screen)
+    private const double MaxCursorDistancePhysical = 65.0;
+    private const double DirectHitPaddingPhysical = 4.0;
+
     private readonly Dictionary<string, OcrEngine> _cachedEngines = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _engineLock = new();
 
@@ -35,39 +39,146 @@ public class WindowsMediaOcrService : IOcrService
         double dpiScale = DpiHelper.GetDpiScaleForPoint((int)cursorPhysical.X, (int)cursorPhysical.Y);
         Point cursorDip = new Point(cursorPhysical.X / dpiScale, cursorPhysical.Y / dpiScale);
 
-        DetectedWordInfo? bestWord = null;
-        double minDistance = double.MaxValue;
+        return SelectBestWordAtCursor(allWords, cursorPhysical, cursorDip);
+    }
 
+    /// <summary>
+    /// Selects the most accurate valid word at or near the cursor, rejecting OCR noise/garbage tokens
+    /// and unrelated distant text while favoring words on the same horizontal text line.
+    /// </summary>
+    public static DetectedWordInfo? SelectBestWordAtCursor(
+        List<DetectedWordInfo> allWords,
+        Point cursorPhysical,
+        Point cursorDip)
+    {
+        if (allWords == null || allWords.Count == 0) return null;
+
+        var validWords = new List<DetectedWordInfo>();
         foreach (var word in allWords)
         {
             word.PhysicalCursorPosition = cursorPhysical;
             word.DipCursorPosition = cursorDip;
 
-            // Check if cursor is directly inside the physical bounding box
-            if (word.PhysicalBoundingBox.Contains(cursorPhysical))
+            if (IsLikelyValidWord(word.CleanWord))
             {
-                word.DistanceToCursor = 0;
-                return word; // Exact hit under cursor!
+                validWords.Add(word);
             }
+        }
 
-            // Otherwise calculate Euclidean distance from cursor to closest point on the bounding box
-            double dist = DistanceToRect(cursorPhysical, word.PhysicalBoundingBox);
-            word.DistanceToCursor = dist;
+        if (validWords.Count == 0) return null;
 
-            if (dist < minDistance)
+        // 1. Check direct hits (cursor inside word box or within 4px pointer-tip padding)
+        var directHits = new List<DetectedWordInfo>();
+        foreach (var word in validWords)
+        {
+            var expanded = word.PhysicalBoundingBox;
+            expanded.Inflate(DirectHitPaddingPhysical, DirectHitPaddingPhysical);
+
+            if (word.PhysicalBoundingBox.Contains(cursorPhysical) || expanded.Contains(cursorPhysical))
             {
-                minDistance = dist;
+                word.DistanceToCursor = word.PhysicalBoundingBox.Contains(cursorPhysical)
+                    ? 0
+                    : DistanceToRect(cursorPhysical, word.PhysicalBoundingBox);
+                directHits.Add(word);
+            }
+        }
+
+        if (directHits.Count > 0)
+        {
+            // Prefer: exact hit -> real multi-char words over 1-char noise -> tighter box -> closest center to cursor
+            return directHits
+                .OrderByDescending(w => w.PhysicalBoundingBox.Contains(cursorPhysical))
+                .ThenByDescending(w => ComputeWordQualityScore(w.CleanWord))
+                .ThenBy(w => DistanceToCenter(cursorPhysical, w.PhysicalBoundingBox))
+                .ThenBy(w => w.PhysicalBoundingBox.Width * w.PhysicalBoundingBox.Height)
+                .First();
+        }
+
+        // 2. Otherwise pick nearest valid word within MaxCursorDistancePhysical,
+        //    weighting vertical distance higher so hovering slightly beside a word prefers the SAME line.
+        DetectedWordInfo? bestWord = null;
+        double bestWeightedScore = double.MaxValue;
+
+        foreach (var word in validWords)
+        {
+            double dx = Math.Max(0, Math.Max(word.PhysicalBoundingBox.Left - cursorPhysical.X, cursorPhysical.X - word.PhysicalBoundingBox.Right));
+            double dy = Math.Max(0, Math.Max(word.PhysicalBoundingBox.Top - cursorPhysical.Y, cursorPhysical.Y - word.PhysicalBoundingBox.Bottom));
+            double euclidean = Math.Sqrt(dx * dx + dy * dy);
+            word.DistanceToCursor = euclidean;
+
+            if (euclidean > MaxCursorDistancePhysical) continue;
+
+            // Penalize jumping to a different line (dy * 2.5) and penalize 1-char stray artifacts
+            double weightedDist = Math.Sqrt((dx * dx) + (dy * 2.5) * (dy * 2.5));
+            double qualityPenalty = ComputeWordQualityScore(word.CleanWord) < 2 ? 18.0 : 0.0;
+            double totalCost = weightedDist + qualityPenalty;
+
+            if (totalCost < bestWeightedScore)
+            {
+                bestWeightedScore = totalCost;
                 bestWord = word;
             }
         }
 
-        // Only accept if within a reasonable distance (e.g. 80 physical pixels from word)
-        if (bestWord != null && minDistance <= 80.0)
+        return bestWord;
+    }
+
+    /// <summary>
+    /// Filters out pure punctuation, numbers, UI border/icon noise, and stray OCR artifact characters.
+    /// </summary>
+    public static bool IsLikelyValidWord(string? cleanWord)
+    {
+        if (string.IsNullOrWhiteSpace(cleanWord)) return false;
+
+        int letters = 0;
+        int digits = 0;
+        int allowedInnerPunct = 0;
+        int otherSymbols = 0;
+
+        foreach (char c in cleanWord)
         {
-            return bestWord;
+            if (char.IsLetter(c))
+                letters++;
+            else if (char.IsDigit(c))
+                digits++;
+            else if (c is '\'' or '’' or '-')
+                allowedInnerPunct++;
+            else
+                otherSymbols++;
         }
 
-        return bestWord; // Fallback to nearest detected word
+        // Must contain at least one letter (reject pure numbers "123", symbols "•", "|", "==")
+        if (letters == 0) return false;
+
+        // Reject noise dominated by stray symbols or digits (e.g., "1|l0", "#@a", "a$%")
+        if (otherSymbols > 0) return false;
+        if (digits > 0 && letters <= digits) return false;
+
+        // For single ASCII letter, only allow valid standalone English words ("I", "a")
+        // Reject isolated OCR noise like "l", "r", "v", "c", "o", "x" that come from borders/avatars
+        if (cleanWord.Length == 1 && cleanWord[0] < 128)
+        {
+            char ch = char.ToLowerInvariant(cleanWord[0]);
+            if (ch != 'a' && ch != 'i') return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Scores how cleanly a detected token looks like a genuine natural word (used for tie-breaking and two-pass OCR comparison).
+    /// </summary>
+    public static int ComputeWordQualityScore(string? cleanWord)
+    {
+        if (!IsLikelyValidWord(cleanWord)) return 0;
+
+        string w = cleanWord!;
+        bool hasDigit = w.Any(char.IsDigit);
+
+        if (w.Length >= 3 && !hasDigit) return 4;
+        if (w.Length == 2 && !hasDigit) return 3;
+        if (w.Length >= 3 && hasDigit) return 2; // possible OCR typo like "st1lted"
+        return 1; // single letter "a" / "I"
     }
 
     public async Task<List<DetectedWordInfo>> ExtractAllWordsAsync(
@@ -200,7 +311,7 @@ public class WindowsMediaOcrService : IOcrService
     {
         if (string.IsNullOrWhiteSpace(input)) return string.Empty;
 
-        // Custom characters commonly encountered in visual novel dialogues
+        // Custom characters commonly encountered in visual novel dialogues & UI borders
         char[] trimChars =
         {
             ' ', '\t', '\r', '\n',
@@ -208,7 +319,9 @@ public class WindowsMediaOcrService : IOcrService
             '(', ')', '[', ']', '{', '}', '<', '>', '«', '»',
             '「', '」', '『', '』', '【', '】', '（', '）',
             ',', '.', ';', ':', '!', '?', '¿', '¡',
-            '…', '~', '-', '—', '_', '*', '^', '/', '\\', '|',
+            '…', '~', '-', '–', '—', '_', '*', '^', '/', '\\', '|',
+            '•', '·', '©', '®', '™', '►', '▼', '▶', '★', '☆', '♦', '◆', '●', '○', '■', '□',
+            '=', '+', '#', '@', '$', '%', '&', '°', '¬', '¦', '§', '¶',
             '、', '。', '！', '？', '：', '；'
         };
 
@@ -233,6 +346,15 @@ public class WindowsMediaOcrService : IOcrService
     {
         double dx = Math.Max(0, Math.Max(rect.Left - pt.X, pt.X - rect.Right));
         double dy = Math.Max(0, Math.Max(rect.Top - pt.Y, pt.Y - rect.Bottom));
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static double DistanceToCenter(Point pt, Rect rect)
+    {
+        double cx = rect.Left + (rect.Width / 2.0);
+        double cy = rect.Top + (rect.Height / 2.0);
+        double dx = pt.X - cx;
+        double dy = pt.Y - cy;
         return Math.Sqrt(dx * dx + dy * dy);
     }
 }

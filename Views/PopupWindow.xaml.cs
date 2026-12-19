@@ -34,6 +34,10 @@ public partial class PopupWindow : Window
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.RequestPositionUpdate += OnRequestPositionUpdate;
+        _viewModel.RequestFocusEditBox += OnRequestFocusEditBox;
+        _viewModel.RequestRestoreNoActivate += OnRequestRestoreNoActivate;
+
+        Deactivated += Window_Deactivated;
 
         // Hook mouse events for smooth move and resize even when dragging fast
         MoveHandle.PreviewMouseMove += MoveHandle_MouseMove;
@@ -46,16 +50,88 @@ public partial class PopupWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        SetNoActivateStyle(true);
+    }
 
-        // Crucial Win32 styles:
-        // WS_EX_NOACTIVATE (0x08000000) prevents stealing keyboard/mouse focus from the Visual Novel
-        // WS_EX_TOOLWINDOW (0x00000080) hides window from Alt-Tab task switcher
+    private void SetNoActivateStyle(bool enableNoActivate)
+    {
         var helper = new WindowInteropHelper(this);
+        if (helper.Handle == IntPtr.Zero) return;
+
         int exStyle = Win32.GetWindowLongPtr(helper.Handle, Win32.GWL_EXSTYLE).ToInt32();
-        Win32.SetWindowLongPtr(
-            helper.Handle,
-            Win32.GWL_EXSTYLE,
-            new IntPtr(exStyle | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW));
+        if (enableNoActivate)
+        {
+            exStyle |= Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW;
+        }
+        else
+        {
+            exStyle &= ~Win32.WS_EX_NOACTIVATE;
+            exStyle |= Win32.WS_EX_TOOLWINDOW;
+        }
+
+        Win32.SetWindowLongPtr(helper.Handle, Win32.GWL_EXSTYLE, new IntPtr(exStyle));
+    }
+
+    private void OnRequestFocusEditBox()
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            // Temporarily allow keyboard input ONLY while user is rewriting the word
+            SetNoActivateStyle(false);
+            var helper = new WindowInteropHelper(this);
+            if (helper.Handle != IntPtr.Zero)
+            {
+                Win32.SetForegroundWindow(helper.Handle);
+            }
+            Activate();
+            WordEditBox.Focus();
+            Keyboard.Focus(WordEditBox);
+            WordEditBox.SelectAll();
+        }, System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    private void OnRequestRestoreNoActivate()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            Keyboard.ClearFocus();
+            SetNoActivateStyle(true);
+        });
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        if (_viewModel.IsEditingWord)
+        {
+            _viewModel.CancelEditWord();
+        }
+        else
+        {
+            SetNoActivateStyle(true);
+        }
+    }
+
+    private void WordTitle_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            _viewModel.BeginEditWord();
+            e.Handled = true;
+        }
+    }
+
+    private void WordEditBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _viewModel.SubmitEditedWord();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            _viewModel.CancelEditWord();
+            e.Handled = true;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -196,7 +272,14 @@ public partial class PopupWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            _viewModel.Hide();
+            if (_viewModel.IsEditingWord)
+            {
+                _viewModel.CancelEditWord();
+            }
+            else
+            {
+                _viewModel.Hide();
+            }
             e.Handled = true;
         }
     }
